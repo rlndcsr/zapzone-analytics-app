@@ -17,6 +17,7 @@ import { normalizeCategory } from "../lib/venueCategories";
 import {
   bookingDisplayName,
   customBookingCategory,
+  customPackageCategoriesFrom,
   isCustomBooking,
   type CustomPackagePayload,
 } from "../lib/bookings/customBooking";
@@ -818,6 +819,16 @@ export type CheckInDay = {
   /** Bookings the day holds, any status (`pagination.total`). */
   total: number;
 };
+
+/**
+ * The categories a custom-package booking may use
+ * (GET /api/bookings/custom-package/categories, staff only). The server refuses
+ * any other category, so this list, not /api/categories, feeds the custom form.
+ */
+export async function fetchCustomPackageCategories(token: string): Promise<string[]> {
+  const res = await apiRequest<unknown>("/api/bookings/custom-package/categories", { token });
+  return customPackageCategoriesFrom(res);
+}
 
 /** Full detail for one booking (GET /api/bookings/{id}). */
 export async function fetchBookingDetail(

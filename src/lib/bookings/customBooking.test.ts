@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   bookingDisplayName,
   capacityText,
+  customPackageCategoriesFrom,
   customPackagePayload,
   customQuoteFromInput,
   durationText,
@@ -12,6 +13,7 @@ import {
   feeLineLabel,
   formatMoney,
   isCustomSlotClosed,
+  keepListedCategory,
   packageLineLabel,
   toAppliedFees,
   validateCustomTerms,
@@ -117,6 +119,89 @@ describe("validateCustomTerms", () => {
       catalog: [{ id: 7, name: "Pizza", quantity: 1, minQuantity: 2, maxQuantity: 4 }],
     });
     assert.equal(errors["catalog.7"], "Enter zero or at least 2.");
+  });
+
+  it("accepts a category the loaded server list offers", () => {
+    const errors = validateCustomTerms(terms({ category: "Custom: Group" }), {
+      categories: ["Custom: School", "Custom: Group"],
+    });
+    assert.equal(errors.category, undefined);
+  });
+
+  it("refuses a category the loaded server list does not offer, with the server's wording", () => {
+    const errors = validateCustomTerms(terms({ category: "Group" }), {
+      categories: ["Custom: School", "Custom: Group"],
+    });
+    assert.equal(errors.category, "Choose a category from the list.");
+  });
+
+  it("refuses any category while the list is loading, failed or empty", () => {
+    for (const categories of [null, []]) {
+      const errors = validateCustomTerms(terms({ category: "Custom: Group" }), { categories });
+      assert.equal(errors.category, "Choose a category from the list.");
+    }
+  });
+
+  it("still asks for a category when none is chosen, whatever the list", () => {
+    for (const categories of [null, ["Custom: Group"]]) {
+      const errors = validateCustomTerms(terms({ category: "" }), { categories });
+      assert.equal(errors.category, "Choose a category.");
+    }
+  });
+
+  it("only checks presence when no list is given (existing callers)", () => {
+    assert.equal(validateCustomTerms(terms({ category: "Group" })).category, undefined);
+  });
+});
+
+describe("customPackageCategoriesFrom", () => {
+  const SERVER = ["Custom: School", "Custom: Work", "Custom: Adult", "Custom: Kid", "Custom: Group"];
+
+  it("keeps the server's values and order exactly", () => {
+    assert.deepEqual(customPackageCategoriesFrom({ success: true, data: SERVER }), SERVER);
+  });
+
+  it("reads a bare array too", () => {
+    assert.deepEqual(customPackageCategoriesFrom(["Custom: Kid", "Custom: Adult"]), [
+      "Custom: Kid",
+      "Custom: Adult",
+    ]);
+  });
+
+  it("drops non-strings, blanks and repeats without rewriting the rest", () => {
+    assert.deepEqual(
+      customPackageCategoriesFrom({
+        data: ["Custom: Work", 7, null, "", "   ", { name: "x" }, "Custom: Work", " Custom: Kid"],
+      }),
+      ["Custom: Work", " Custom: Kid"],
+    );
+  });
+
+  it("treats an unexpected shape as an empty list", () => {
+    for (const body of [null, undefined, "Custom: Kid", 42, {}, { data: null }, { data: "Custom: Kid" }]) {
+      assert.deepEqual(customPackageCategoriesFrom(body), []);
+    }
+  });
+
+  it("throws on a body the server marks unsuccessful, so the form offers Retry", () => {
+    assert.throws(() => customPackageCategoriesFrom({ success: false, data: SERVER }), {
+      message: "Categories could not be loaded.",
+    });
+  });
+});
+
+describe("keepListedCategory", () => {
+  it("keeps a choice the list still offers", () => {
+    assert.equal(keepListedCategory("Custom: Kid", ["Custom: Kid"]), "Custom: Kid");
+  });
+
+  it("clears a choice the list no longer offers", () => {
+    assert.equal(keepListedCategory("Birthday", ["Custom: Kid"]), "");
+    assert.equal(keepListedCategory("Custom: Kid", []), "");
+  });
+
+  it("leaves no choice as no choice", () => {
+    assert.equal(keepListedCategory("", ["Custom: Kid"]), "");
   });
 });
 

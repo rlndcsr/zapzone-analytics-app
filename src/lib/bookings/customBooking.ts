@@ -99,6 +99,12 @@ export interface CustomValidationContext {
   catalog?: CustomCatalogLineCheck[];
   amountPaid?: number | string | null;
   totalCents?: number | null;
+  /**
+   * The custom-package categories the server offers: the loaded list, or null
+   * while it is loading or failed. Left out, the category is only checked for
+   * presence.
+   */
+  categories?: readonly string[] | null;
 }
 
 export type CustomTermsErrors = Record<string, string>;
@@ -133,6 +139,7 @@ export const CUSTOM_PACKAGE_MESSAGES = {
   nameRequired: "Enter a name.",
   nameTooLong: "Booking name can be at most 120 characters.",
   categoryRequired: "Choose a category.",
+  categoryNotListed: "Choose a category from the list.",
   durationRequired: "Enter a duration in minutes.",
   durationInvalid: "Duration must be whole minutes from 1 to 1,440.",
   minGuestsInvalid: "Min. guests must be a whole number from 1 to 10,000.",
@@ -163,7 +170,7 @@ export const CUSTOM_PACKAGE_MESSAGES = {
   amountPaidOverTotal: "Amount paid cannot exceed the total.",
   totalTooLarge: "The total cannot be more than $99,999,999.99.",
   categoriesFailed: "Categories could not be loaded.",
-  noCategories: "No categories are set up yet. Add one on Create Package first.",
+  noCategories: "No custom package categories are available right now.",
   capacityFromCustomPackage: "Capacity comes from the custom package",
   pastDate: "Choose today or a future date.",
   staffOnly:
@@ -177,6 +184,33 @@ export const CUSTOM_PACKAGE_MESSAGES = {
 /** Server refusal codes (CustomPackagePricer). */
 export const CUSTOM_PACKAGE_STAFF_ONLY_CODE = "CUSTOM_PACKAGE_STAFF_ONLY";
 export const CUSTOM_PRICE_MISMATCH_CODE = "CUSTOM_PRICE_MISMATCH";
+
+/**
+ * The category list from GET /api/bookings/custom-package/categories
+ * ({ success, data: string[] }). The server accepts only these exact values
+ * (CustomPackagePricer::CUSTOM_CATEGORIES), so they are kept as sent and in the
+ * server's order: only non-strings, blanks and repeats are dropped. A body the
+ * server marks unsuccessful throws so the form offers Retry; any other shape
+ * yields an empty list.
+ */
+export function customPackageCategoriesFrom(body: unknown): string[] {
+  if (body && typeof body === "object" && (body as { success?: unknown }).success === false) {
+    throw new Error(CUSTOM_PACKAGE_MESSAGES.categoriesFailed);
+  }
+  const list = Array.isArray(body) ? body : (body as { data?: unknown } | null)?.data;
+  if (!Array.isArray(list)) return [];
+  const categories: string[] = [];
+  for (const entry of list) {
+    if (typeof entry !== "string" || entry.trim() === "" || categories.includes(entry)) continue;
+    categories.push(entry);
+  }
+  return categories;
+}
+
+/** The selected category if the loaded list still offers it, otherwise none. */
+export function keepListedCategory(selected: string, categories: readonly string[]): string {
+  return categories.includes(selected) ? selected : "";
+}
 
 const MONEY_MAX_CENTS = 9999999;
 const TOTAL_MAX_CENTS = 9999999999;
@@ -523,6 +557,8 @@ export function validateCustomTerms(
   else if (name.length > limits.nameMaxLength) errors.name = messages.nameTooLong;
 
   if (!textOf(input.category).trim()) errors.category = messages.categoryRequired;
+  else if (context.categories !== undefined && !context.categories?.includes(input.category))
+    errors.category = messages.categoryNotListed;
 
   const duration = parseNumberInput(input.durationMinutes);
   if (duration === null) errors.durationMinutes = messages.durationRequired;

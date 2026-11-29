@@ -146,10 +146,10 @@ Backend paths below are in `zapzone-backend@ae877e2`; `BookingController` = `app
 - **Open questions:** Deployed config Not assessed.
 
 ### BR-BOOKING-015 — Custom Package bookings
-- **Rule:** A `custom_package` booking: staff only (422 `STAFF_ONLY`); `package_id` must be null; no attractions; no discounts/promo/gift card; terms limited (name ≤ 120, duration 1–1,440 min, guests ≤ 10,000, price ≤ 99,999.99, ≤ 20 fees, ≤ 50 one-time add-ons, percent fee 0–100); total must equal `CustomPackagePricer`'s (`CUSTOM_PRICE_MISMATCH`); amount paid ≤ total. On update a custom booking cannot be switched to a package and non-custom bookings cannot gain custom terms.
+- **Rule:** A `custom_package` booking: staff only (422 `STAFF_ONLY`); `package_id` must be null; no attractions; no discounts/promo/gift card; category must exactly match one of the server's fixed list (`CustomPackagePricer::CUSTOM_CATEGORIES`, served by `GET /api/bookings/custom-package/categories`; an edit may keep the stored category; otherwise 422 "Choose a category from the list."); terms limited (name ≤ 120, duration 1–1,440 min, guests ≤ 10,000, price ≤ 99,999.99, ≤ 20 fees, ≤ 50 one-time add-ons, percent fee 0–100); total must equal `CustomPackagePricer`'s (`CUSTOM_PRICE_MISMATCH`); amount paid ≤ total. On update a custom booking cannot be switched to a package and non-custom bookings cannot gain custom terms.
 - **Workflow:** Manual Booking (Custom Package); Edit Booking.
 - **Enforcement layer:** Backend (server-enforced); Mobile client logic (pre-validation, same total maths)
-- **Evidence:** `src/lib/bookings/customBooking.ts` (`CUSTOM_PACKAGE_LIMITS`, `CUSTOM_PACKAGE_MESSAGES`, `customPackagePayload`); `src/app/bookings/manual-booking.tsx` (`handleSubmit`); `app/Services/Checkout/CustomPackagePricer.php` (constants); `BookingController::store`, `::update`
+- **Evidence:** `src/lib/bookings/customBooking.ts` (`CUSTOM_PACKAGE_LIMITS`, `CUSTOM_PACKAGE_MESSAGES`, `customPackagePayload`, `customPackageCategoriesFrom`); `src/services/bookingsService.ts` (`fetchCustomPackageCategories`); `src/app/bookings/manual-booking.tsx` (`handleSubmit`); `app/Services/Checkout/CustomPackagePricer.php` (constants); `BookingController::store`, `::update`
 - **Exceptions:** None found
 - **Verification:** Test-backed (`src/lib/bookings/customBooking.test.ts`) for client maths/validation; server Source-verified
 - **Open questions:** None

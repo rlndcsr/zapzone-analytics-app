@@ -55,13 +55,13 @@ import {
   emptyOneTimeAddOnInput,
   endTimeText,
   isCustomSlotClosed,
+  keepListedCategory,
   participantsHint,
   toAppliedFees,
   validateCustomTerms,
   type CustomFeeInput,
   type OneTimeAddOnInput,
 } from "../../lib/bookings/customBooking";
-import { fetchCategories } from "../../services/categoriesService";
 import {
   fetchCustomPackageAddOns,
   type CustomCatalogAddOn,
@@ -157,6 +157,7 @@ import {
   createLocationSpace,
   createPackageSpace,
   fetchAvailableTimeSlots,
+  fetchCustomPackageCategories,
   fetchRoomOptions,
   fetchBookablePackageDetail,
   fetchPackageAvailabilitySchedules,
@@ -758,17 +759,22 @@ const ManualBookingScreen = () => {
     }
   };
 
-  // Categories for the custom package (the same list Create Package uses).
+  // Categories for the custom package: the server's fixed list, the only values
+  // it accepts. A choice the new list no longer offers is cleared.
   useEffect(() => {
     if (!isCustom) return;
     const token = getToken();
     if (!token) return;
     let alive = true;
     setCategoriesStatus("loading");
-    fetchCategories(token)
+    fetchCustomPackageCategories(token)
       .then((list) => {
         if (!alive) return;
-        setCategories(list.map((c) => c.name));
+        setCategories(list);
+        setCustomTerms((prev) => {
+          const category = keepListedCategory(prev.category, list);
+          return category === prev.category ? prev : { ...prev, category };
+        });
         setCategoriesStatus("ready");
       })
       .catch(() => alive && setCategoriesStatus("error"));
@@ -800,6 +806,7 @@ const ManualBookingScreen = () => {
         })),
         amountPaid: paymentMethod === "paylater" ? null : amountPaidOverride,
         totalCents: customQuote.totalCents,
+        categories: categoriesStatus === "ready" ? categories : null,
       })
     : {};
   const customDateError =
