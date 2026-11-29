@@ -14,6 +14,7 @@ import { cardLabelFromPayments } from "../lib/payments/cardLabel";
 import { checkoutTokenBody, rememberCheckoutToken } from "../lib/payments/checkoutTokens";
 import { roomIsAvailable } from "../lib/rooms";
 import { normalizeCategory } from "../lib/venueCategories";
+import { bookingSpaceFields } from "../lib/bookings/bookingSpaces";
 import {
   bookingDisplayName,
   customBookingCategory,
@@ -60,8 +61,15 @@ export type CalendarBooking = {
   guestEmail: string | null;
   guestPhone: string | null;
   packageNameRaw: string | null;
+  /** Every assigned space's name for display ("A, B"); the one name for a single space. */
   roomName: string;
+  /** The primary space — what update requests send. */
   roomId: number | null;
+  /** Every space the booking holds, primary first (lib/bookings/bookingSpaces). */
+  roomIds: number[];
+  roomNames: string[];
+  /** Whether the server sent its full space set (slots loaded); see keepKnownSpaces. */
+  spacesComplete: boolean;
   packageId: number | null;
   duration: number | null;
   durationUnit: string;
@@ -155,8 +163,13 @@ export type BookingDetail = {
   /** "123 Main St, Farmington, MI", or null when the venue has no address. */
   locationAddress: string | null;
   customerId: number | null;
+  /** Every assigned space's name for display ("A, B"). */
   roomName: string | null;
+  /** The primary space — what update requests send. */
   roomId: number | null;
+  roomIds: number[];
+  roomNames: string[];
+  spacesComplete: boolean;
   customerName: string;
   customerEmail: string | null;
   customerPhone: string | null;
@@ -232,6 +245,9 @@ type RawBooking = RawCustomPackageFields & {
   room_id?: number | null;
   package_id?: number | null;
   room?: { id?: number | null; name?: string | null } | null;
+  /** Multi-room bookings (resolved by lib/bookings/bookingSpaces, which validates them). */
+  room_ids?: unknown;
+  time_slots?: unknown;
   location_id?: number | null;
   location?: { name?: string | null } | null;
   customer?: {
@@ -296,6 +312,8 @@ export type RawBookingDetail = RawBooking & {
     category?: string | null;
   } | null;
   room?: { id?: number | null; name?: string | null } | null;
+  room_ids?: unknown;
+  time_slots?: unknown;
   customer?: {
     first_name?: string | null;
     last_name?: string | null;
@@ -414,6 +432,7 @@ function customerName(
 
 function mapBooking(raw: RawBooking, date: string): CalendarBooking {
   const durationRaw = raw.duration == null ? null : Number(raw.duration);
+  const spaces = bookingSpaceFields(raw);
   return {
     id: raw.id,
     referenceNumber: raw.reference_number ?? null,
@@ -443,8 +462,11 @@ function mapBooking(raw: RawBooking, date: string): CalendarBooking {
     packageNameRaw: isCustomBooking(raw)
       ? bookingDisplayName(raw, "")
       : raw.package?.name?.trim() || null,
-    roomName: raw.room?.name?.trim() || "",
+    roomName: spaces.spacesLabel || raw.room?.name?.trim() || "",
     roomId: raw.room_id ?? raw.room?.id ?? null,
+    roomIds: spaces.roomIds,
+    roomNames: spaces.roomNames,
+    spacesComplete: spaces.spacesComplete,
     packageId: raw.package_id ?? raw.package?.id ?? null,
     duration:
       durationRaw != null && !Number.isNaN(durationRaw) ? durationRaw : null,
@@ -849,6 +871,7 @@ export async function fetchBookingDetail(
  * with the web admin's ViewBooking page can be unit-tested.
  */
 export function mapBookingDetail(b: RawBookingDetail): BookingDetail {
+  const spaces = bookingSpaceFields(b);
   return {
     id: b.id,
     referenceNumber: b.reference_number ?? null,
@@ -869,8 +892,11 @@ export function mapBookingDetail(b: RawBookingDetail): BookingDetail {
     locationName: b.location?.name?.trim() || "",
     locationAddress: locationAddressLine(b.location),
     customerId: b.customer_id ?? null,
-    roomName: b.room?.name?.trim() || null,
+    roomName: spaces.spacesLabel || b.room?.name?.trim() || null,
     roomId: b.room_id ?? b.room?.id ?? null,
+    roomIds: spaces.roomIds,
+    roomNames: spaces.roomNames,
+    spacesComplete: spaces.spacesComplete,
     customerName: customerName(b.customer, b.guest_name),
     customerEmail: b.customer?.email ?? b.guest_email ?? null,
     customerPhone: b.customer?.phone ?? b.guest_phone ?? null,
@@ -1807,9 +1833,13 @@ export async function updateAreaGroupSettings(
 /** One booking on the day schedule — carries room + duration for placement. */
 export type ScheduleBooking = {
   id: number;
+  /** The primary space. */
   roomId: number | null;
-  /** Assigned room name, when the endpoint eager-loads the relation. */
+  /** Every assigned space's name for display ("A, B"), when the endpoint eager-loads them. */
   roomName: string | null;
+  roomIds: number[];
+  roomNames: string[];
+  spacesComplete: boolean;
   packageId: number | null;
   packageCategory: string;
   referenceNumber: string | null;
@@ -1844,6 +1874,8 @@ type RawScheduleBooking = RawCustomPackageFields & {
   booking_time?: string | null;
   room_id?: number | null;
   room?: { id?: number | null; name?: string | null } | null;
+  room_ids?: unknown;
+  time_slots?: unknown;
   duration?: number | string | null;
   duration_unit?: string | null;
   participants?: number | string | null;
@@ -1887,10 +1919,14 @@ function durationToMinutes(
 
 /** Map a raw schedule/list booking to the ScheduleBooking shape. */
 function mapScheduleBooking(raw: RawScheduleBooking): ScheduleBooking {
+  const spaces = bookingSpaceFields(raw);
   return {
     id: raw.id,
     roomId: raw.room_id ?? null,
-    roomName: raw.room?.name?.trim() || null,
+    roomName: spaces.spacesLabel || raw.room?.name?.trim() || null,
+    roomIds: spaces.roomIds,
+    roomNames: spaces.roomNames,
+    spacesComplete: spaces.spacesComplete,
     packageId: raw.package?.id ?? null,
     packageCategory: raw.package?.category?.trim() || "",
     referenceNumber: raw.reference_number ?? null,

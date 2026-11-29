@@ -2,6 +2,10 @@ import { Feather } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
+import {
+  locationChangeBlocked,
+  MULTI_ROOM_LOCATION_MESSAGE,
+} from "../../lib/bookings/bookingSpaces";
 import { getToken } from "../../lib/session";
 import {
   fetchBookingsByLocationAndDate,
@@ -144,7 +148,7 @@ export function ChangeLocationSheet({
 
   const save = useCallback(
     async (force: boolean) => {
-      if (!booking || locationId == null) return;
+      if (!booking || locationId == null || locationChangeBlocked(booking)) return;
       const token = getToken();
       if (!token) return;
       setSaving(true);
@@ -176,6 +180,20 @@ export function ChangeLocationSheet({
   );
 
   if (!booking) return null;
+
+  // Callers don't open this for a multi-room booking; should one ever arrive, say why and offer
+  // nothing to save — the server refuses the move, and its spaces would need choosing again.
+  if (locationChangeBlocked(booking)) {
+    return (
+      <BottomSheet visible={visible} onClose={onClose} title="Change Location">
+        <View className="px-5 pb-6">
+          <Text className="text-sm text-gray-700 dark:text-gray-300 mt-1">
+            {MULTI_ROOM_LOCATION_MESSAGE}
+          </Text>
+        </View>
+      </BottomSheet>
+    );
+  }
 
   const roomRequired = booking.roomId != null;
   // Mirrors the web's disabled rule: a venue must be chosen, a booking that has

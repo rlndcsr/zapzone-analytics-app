@@ -7,7 +7,7 @@ import {
 } from "../bookings/bookingNotes.ts";
 import type { StretchSpan } from "../bookings/minuteScale.ts";
 import {
-  columnKeyFor,
+  columnKeysFor,
   timeToMinutes,
   type ScheduleColumn,
 } from "../bookings/spaceScheduleGrid.ts";
@@ -167,6 +167,7 @@ export function placeByColumn<
     id: number;
     roomId: number | null;
     packageId: number | null;
+    roomIds?: readonly number[] | null;
   },
 >({
   columns,
@@ -187,30 +188,33 @@ export function placeByColumn<
   for (const column of columns) map.set(column.key, []);
 
   for (const item of items) {
-    const list = map.get(columnKeyFor(item, knownRoomIds));
-    if (!list) continue; // Its column is hidden — e.g. empty spaces are off.
-    const startMin = timeToMinutes(item.time);
-    const rawEnd = startMin + Math.max(SLOT_MINUTES, item.durationMinutes);
-    const endMin = Math.min(window.end, rawEnd);
-    const slotIndex = Math.max(
-      0,
-      (floorSlot(startMin) - window.start) / SLOT_MINUTES,
-    );
-    list.push({
-      item,
-      startMin,
-      endMin,
-      endMinRaw: rawEnd,
-      slotIndex,
-      slotSpan: Math.max(
-        1,
-        (ceilSlot(endMin) - floorSlot(startMin)) / SLOT_MINUTES,
-      ),
-      lane: 0,
-      laneCount: 1,
-      clipped: rawEnd > window.end,
-      conflicts: [],
-    });
+    // a multi-room booking is drawn in each of its spaces — the same booking, opened by id
+    for (const key of columnKeysFor(item, knownRoomIds)) {
+      const list = map.get(key);
+      if (!list) continue; // Its column is hidden — e.g. empty spaces are off.
+      const startMin = timeToMinutes(item.time);
+      const rawEnd = startMin + Math.max(SLOT_MINUTES, item.durationMinutes);
+      const endMin = Math.min(window.end, rawEnd);
+      const slotIndex = Math.max(
+        0,
+        (floorSlot(startMin) - window.start) / SLOT_MINUTES,
+      );
+      list.push({
+        item,
+        startMin,
+        endMin,
+        endMinRaw: rawEnd,
+        slotIndex,
+        slotSpan: Math.max(
+          1,
+          (ceilSlot(endMin) - floorSlot(startMin)) / SLOT_MINUTES,
+        ),
+        lane: 0,
+        laneCount: 1,
+        clipped: rawEnd > window.end,
+        conflicts: [],
+      });
+    }
   }
 
   for (const column of columns) {
@@ -220,7 +224,7 @@ export function placeByColumn<
 
     const turnaround = turnaroundFor(column);
     const neighbours = activeItems
-      .filter((it) => columnKeyFor(it, knownRoomIds) === column.key)
+      .filter((it) => columnKeysFor(it, knownRoomIds).includes(column.key))
       .map((it) => {
         const start = timeToMinutes(it.time);
         return {

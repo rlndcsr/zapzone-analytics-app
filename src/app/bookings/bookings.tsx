@@ -64,6 +64,12 @@ import { cardLabelFromPayments, type CardBearingPayment } from "../../lib/paymen
 import { getCurrentUser, getToken } from "../../lib/session";
 import { bookingDisplayName } from "../../lib/bookings/customBooking";
 import {
+  locationChangeBlocked,
+  MULTI_ROOM_LOCATION_MESSAGE,
+  resolveBookingSpaces,
+  spacesText,
+} from "../../lib/bookings/bookingSpaces";
+import {
   bulkCompleteBookingsNotice,
   bulkCompleteConfirmMessage,
   describeFollowUp,
@@ -132,7 +138,11 @@ type ExportRow = {
   package?: { name?: string | null } | null;
   is_custom_package?: boolean | number | null;
   custom_package_name?: string | null;
-  room?: { name?: string | null } | null;
+  room_id?: number | null;
+  room?: { id?: number | null; name?: string | null } | null;
+  /** Multi-room bookings: every space, resolved by lib/bookings/bookingSpaces. */
+  room_ids?: unknown;
+  time_slots?: unknown;
   location?: { name?: string | null } | null;
   booking_date?: string | null;
   booking_time?: string | null;
@@ -194,7 +204,8 @@ function buildBookingsCsv(rows: ExportRow[]): string {
       b.customer?.email ?? b.guest_email ?? "",
       b.customer?.phone ?? b.guest_phone ?? "",
       bookingDisplayName(b, ""),
-      b.room?.name ?? "",
+      // one row per booking, naming every space it holds
+      spacesText(resolveBookingSpaces(b)) || (b.room?.name ?? ""),
       b.location?.name ?? "",
       b.booking_date ?? "",
       b.booking_time ? formatTime(b.booking_time.substring(0, 5)) : "",
@@ -973,7 +984,14 @@ const Bookings = () => {
       // nothing to prime here.
       onNotes: (booking) => setNotesBooking(booking),
       onStatusPress: (booking) => setStatusBooking(booking),
-      onLocationPress: (booking) => setLocationBooking(booking),
+      onLocationPress: (booking) => {
+        // its spaces would have to be chosen again at the new venue — not on Mobile yet
+        if (locationChangeBlocked(booking)) {
+          Alert.alert("Change Location", MULTI_ROOM_LOCATION_MESSAGE);
+          return;
+        }
+        setLocationBooking(booking);
+      },
       onDurationPress: (booking) => setDurationBooking(booking),
       onCheckIn: (booking) => {
         if (!booking.referenceNumber) {

@@ -9,7 +9,9 @@ import {
   closureBoundaryMinutes,
   closureLabel,
   columnKeyFor,
+  columnKeysFor,
   columnsSpanVenues,
+  mergeConflictsById,
   computeCategoryOptions,
   computeDaySummary,
   computeSpaceClosures,
@@ -41,6 +43,10 @@ function makeBooking(
     id: nextId++,
     roomId: null,
     roomName: null,
+    // empty: the legacy single-room path, read from roomId (FR-016)
+    roomIds: [],
+    roomNames: [],
+    spacesComplete: false,
     packageId: null,
     packageCategory: "",
     referenceNumber: `REF${nextId}`,
@@ -1120,5 +1126,112 @@ describe("a booking with more to say asks for more room", () => {
       [0, 2],
       [1, 2],
     ]);
+  });
+});
+
+describe("multi-room bookings (WS2 Phase 1)", () => {
+  const spaces = [
+    { id: 1, name: "Party Room A", capacity: 20 },
+    { id: 2, name: "Party Room B", capacity: 30 },
+    { id: 3, name: "Patio", capacity: 10 },
+  ];
+  const knownRoomIds = new Set([1, 2, 3]);
+  const window = { start: 9 * 60, end: 14 * 60, total: 5 * 60 };
+  const idsIn = (arranged: Map<string, ArrangedBooking[]>, key: string) =>
+    (arranged.get(key) ?? []).map((item) => item.booking.id);
+
+  it("gives a booking one column per assigned space it holds here, else its old column", () => {
+    assert.deepEqual(columnKeysFor({ roomId: 1, packageId: null, roomIds: [1, 2] }, knownRoomIds), ["room-1", "room-2"]);
+    assert.deepEqual(columnKeysFor({ roomId: 1, packageId: null, roomIds: [1, 99] }, knownRoomIds), ["room-1"]);
+    assert.deepEqual(columnKeysFor({ roomId: 98, packageId: 7, roomIds: [98, 99] }, knownRoomIds), ["pkg-7"]);
+    assert.deepEqual(columnKeysFor({ roomId: 2, packageId: null }, knownRoomIds), ["room-2"]);
+  });
+
+  it("draws a multi-room booking in each of its spaces, the same booking both times", () => {
+    const multi = makeBooking({ roomId: 1, roomIds: [1, 2], time: "10:00" });
+    const columns = buildColumns({ spaces, bookings: [multi], hideEmptySpaces: false, knownRoomIds });
+    const arranged = arrangeBookingsByColumn({ columns, bookings: [multi], timeWindow: window, knownRoomIds });
+    assert.deepEqual(idsIn(arranged, "room-1"), [multi.id]);
+    assert.deepEqual(idsIn(arranged, "room-2"), [multi.id]);
+    assert.deepEqual(idsIn(arranged, "room-3"), []);
+    assert.equal(arranged.get("room-1")![0].booking, arranged.get("room-2")![0].booking);
+  });
+
+  it("measures clashes in each space with that space's own turnaround", () => {
+    const multi = makeBooking({ roomId: 1, roomIds: [1, 2], time: "10:00", durationMinutes: 60 });
+    const after = makeBooking({ roomId: 2, roomIds: [2], time: "11:05", durationMinutes: 30 });
+    const bookings = [multi, after];
+    const columns = buildColumns({ spaces, bookings, hideEmptySpaces: false, knownRoomIds });
+    const arranged = arrangeBookingsByColumn({
+      columns,
+      bookings,
+      timeWindow: window,
+      knownRoomIds,
+      // Room A turns over at once, Room B needs 15 minutes
+      turnaroundFor: (column) => (column.roomId === 2 ? 15 : 0),
+    });
+    const inA = arranged.get("room-1")!.find((i) => i.booking.id === multi.id)!;
+    const inB = arranged.get("room-2")!.find((i) => i.booking.id === multi.id)!;
+    assert.deepEqual(inA.conflicts, []);
+    assert.deepEqual(inB.conflicts.map((c) => c.booking.id), [after.id]);
+    assert.equal(inB.conflicts[0].overlapMinutes, 0); // only the turnaround is missing
+  });
+
+  it("keeps a space held only as a booking's second space when empty spaces are hidden", () => {
+    const multi = makeBooking({ roomId: 1, roomIds: [1, 2] });
+    const columns = buildColumns({ spaces, bookings: [multi], hideEmptySpaces: true, knownRoomIds });
+    assert.deepEqual(columns.map((c) => c.key), ["room-1", "room-2"]);
+  });
+
+  it("makes no stray package column for a booking whose primary is unknown but a space is shown", () => {
+    const multi = makeBooking({ roomId: 99, roomIds: [99, 2], packageId: 7 });
+    const columns = buildColumns({ spaces, bookings: [multi], hideEmptySpaces: false, knownRoomIds });
+    assert.equal(columns.some((c) => c.virtual), false);
+  });
+
+  it("counts a multi-room booking once in the day summary, guests included", () => {
+    const multi = makeBooking({ roomId: 1, roomIds: [1, 2], participants: 40 });
+    const single = makeBooking({ roomId: 3, participants: 5 });
+    const elsewhere = makeBooking({ roomId: 98, roomIds: [98, 99], participants: 2 });
+    assert.deepEqual(computeDaySummary([multi, single, elsewhere], knownRoomIds), {
+      count: 3,
+      guests: 47,
+      unassigned: 1,
+    });
+  });
+
+  it("leaves a single-room booking exactly where it was, resolved set or not", () => {
+    const legacy = makeBooking({ id: 500, roomId: 2, roomIds: [] });
+    const resolved = { ...legacy, roomIds: [2] };
+    const arrangeOne = (b: ScheduleBooking) => {
+      const columns = buildColumns({ spaces, bookings: [b], hideEmptySpaces: false, knownRoomIds });
+      return [...arrangeBookingsByColumn({ columns, bookings: [b], timeWindow: window, knownRoomIds })].map(
+        ([key, list]) => [key, list.map((i) => [i.booking.id, i.startMin, i.endMin, i.lane])],
+      );
+    };
+    assert.deepEqual(arrangeOne(resolved), arrangeOne(legacy));
+    assert.equal(columnKeyFor(legacy, knownRoomIds), "room-2");
+  });
+});
+
+describe("mergeConflictsById", () => {
+  it("lists each clashing booking once, at its largest overlap, in first-seen order", () => {
+    const a = makeBooking({ id: 801 });
+    const b = makeBooking({ id: 802 });
+    const merged = mergeConflictsById([
+      [{ booking: a, overlapMinutes: 5 }],
+      [
+        { booking: b, overlapMinutes: 0 },
+        { booking: a, overlapMinutes: 20 },
+      ],
+    ]);
+    assert.deepEqual(
+      merged.map((c) => [c.booking.id, c.overlapMinutes]),
+      [
+        [801, 20],
+        [802, 0],
+      ],
+    );
+    assert.deepEqual(mergeConflictsById([]), []);
   });
 });

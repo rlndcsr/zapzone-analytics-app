@@ -66,7 +66,7 @@ import {
   closedMinuteRanges,
   closureBoundaryMinutes,
   closureLabel,
-  columnKeyFor,
+  columnKeysFor,
   columnsSpanVenues,
   computeCategoryOptions,
   computeDaySummary,
@@ -74,6 +74,7 @@ import {
   computeTimeWindow,
   DEFAULT_ZOOM_INDEX,
   hourMarks,
+  mergeConflictsById,
   minutesToLabel,
   nowLineTop,
   placeOnScale,
@@ -81,12 +82,14 @@ import {
   TURNAROUND_LABEL_MIN_HEIGHT,
   UNCATEGORIZED_LABEL,
   ZOOM_LEVELS,
+  type ArrangedBooking,
   type ClosedMinuteRange,
   type PositionedBooking,
   type ScheduleColumn,
   type SpaceClosure,
   type TimeWindow,
 } from "../../lib/bookings/spaceScheduleGrid";
+import { combinedCapacity, holdsRoom } from "../../lib/bookings/bookingSpaces";
 import {
   areaStaggerClash,
   columnStarts,
@@ -809,6 +812,7 @@ const ScheduleGrid = ({
   onHoverEnd,
   onHoverCancel,
   venueLabelFor,
+  capacityFor,
 }: {
   columns: ScheduleColumn[];
   positionedByColumn: Map<string, PositionedBooking[]>;
@@ -872,6 +876,8 @@ const ScheduleGrid = ({
   onHoverCancel: () => void;
   /** Null unless the columns span more than one venue. */
   venueLabelFor: ((column: ScheduleColumn) => string) | null;
+  /** The guest limit a booking is read against in this column (combined for several spaces). */
+  capacityFor: (booking: ScheduleBooking, column: ScheduleColumn) => number | null;
 }) => {
   const headerScrollRef = useRef<ScrollView>(null);
   const bodyHeight = scale.height;
@@ -1259,7 +1265,7 @@ const ScheduleGrid = ({
                           nowMinutes >= item.startMin &&
                           nowMinutes < item.endMin
                         }
-                        capacity={column.capacity}
+                        capacity={capacityFor(item.booking, column)}
                         isToday={isVenueToday}
                         nowMinutes={nowMinutes}
                         onPress={() => onBookingPress(item.booking.id)}
@@ -1498,6 +1504,17 @@ const SpaceScheduleScreen = () => {
     [displaySpaces],
   );
 
+  /** A multi-room booking is read against its spaces' combined capacity (Web `capacityFor`). */
+  const spaceCapacityById = useMemo(
+    () => new Map(displaySpaces.map((s) => [s.id, s.capacity ?? null])),
+    [displaySpaces],
+  );
+  const bookingCapacityFor = useCallback(
+    (booking: ScheduleBooking, column: ScheduleColumn) =>
+      combinedCapacity(booking, column.capacity, spaceCapacityById),
+    [spaceCapacityById],
+  );
+
   // Bookings that occupy a space (confirmed / checked-in / pending).
   const activeBookings = useMemo(
     () => bookings.filter((b) => SCHEDULE_STATUSES.has(b.status)),
@@ -1711,9 +1728,15 @@ const SpaceScheduleScreen = () => {
   const [infoBookingId, setInfoBookingId] = useState<number | null>(null);
   const infoSummary = useMemo<BookingSummary | null>(() => {
     if (infoBookingId == null) return null;
-    for (const list of arrangedByColumn.values()) {
-      const found = list.find((item) => item.booking.id === infoBookingId);
-      if (!found) continue;
+    // a multi-room booking is drawn in several columns: its clashes are all of theirs, each once
+    const placements = [...arrangedByColumn.values()]
+      .map((list) => list.find((item) => item.booking.id === infoBookingId))
+      .filter((item): item is ArrangedBooking => item != null);
+    if (placements.length > 0) {
+      const found = {
+        ...placements[0],
+        conflicts: mergeConflictsById(placements.map((item) => item.conflicts)),
+      };
       const b = found.booking;
       const payment = resolvePaymentState({
         payment_status: b.paymentStatus,
@@ -1878,19 +1901,22 @@ const SpaceScheduleScreen = () => {
   const occupancyByColumn = useMemo(() => {
     const map = new Map<string, TimeRange[]>();
     for (const b of activeBookings) {
-      const key = columnKeyFor(b, knownRoomIds);
-      const start = timeToMinutes(b.time);
-      const turnaround =
-        b.roomId != null && knownRoomIds.has(b.roomId)
-          ? Math.max(0, roomWindows.get(b.roomId)?.interval ?? 0)
-          : 0;
-      const range: TimeRange = {
-        startMinutes: start,
-        endMinutes: start + Math.max(15, b.durationMinutes) + turnaround,
-      };
-      const list = map.get(key);
-      if (list) list.push(range);
-      else map.set(key, [range]);
+      // every space a multi-room booking holds is shut, each for its OWN turnaround
+      for (const key of columnKeysFor(b, knownRoomIds)) {
+        const start = timeToMinutes(b.time);
+        const keyRoomId = key.startsWith("room-") ? Number(key.slice(5)) : null;
+        const turnaround =
+          keyRoomId != null
+            ? Math.max(0, roomWindows.get(keyRoomId)?.interval ?? 0)
+            : 0;
+        const range: TimeRange = {
+          startMinutes: start,
+          endMinutes: start + Math.max(15, b.durationMinutes) + turnaround,
+        };
+        const list = map.get(key);
+        if (list) list.push(range);
+        else map.set(key, [range]);
+      }
     }
     return map;
   }, [activeBookings, knownRoomIds, roomWindows]);
@@ -2400,7 +2426,7 @@ const SpaceScheduleScreen = () => {
 
       const clash =
         activeBookings
-          .filter((b) => columnKeyFor(b, knownRoomIds) === column.key)
+          .filter((b) => columnKeysFor(b, knownRoomIds).includes(column.key))
           .map((b) => ({ booking: b, start: timeToMinutes(b.time) }))
           .filter(({ start }) => start >= walkInMinute && start < endMinute)
           .sort((a, b) => a.start - b.start)[0]?.booking ?? null;
@@ -2408,7 +2434,7 @@ const SpaceScheduleScreen = () => {
       // The area group includes this space, so the clash can be its own booking — calling that
       // "a space nearby" would name the wrong space.
       const areaClashIsHere =
-        !!fit.areaClash && fit.areaClash.roomId === column.roomId;
+        !!fit.areaClash && holdsRoom(fit.areaClash, column.roomId);
 
       // say which problem it is: something in the area starting too close, nothing here short
       // enough to finish before closing, or this walk-in running long
@@ -3080,6 +3106,7 @@ const SpaceScheduleScreen = () => {
               onHoverEnd={endHoverSlot}
               onHoverCancel={clearHoverSlot}
               venueLabelFor={venueLabelFor}
+              capacityFor={bookingCapacityFor}
             />
           ) : (
             <ScrollView

@@ -187,6 +187,45 @@
 - **Source references:** `src/lib/bookings/bookingListCache.ts` (`syncBookingList`, `loadBookingList`, `syncBookingRange`, `markBookingsStale`, `patchCachedBooking`), `src/lib/bookings/bookingSync.ts` (`applyBookingChanges`, `newestFirst`), `src/lib/hooks/useBookings.ts`, `src/lib/hooks/useCalendarBookings.ts`, `src/services/bookingsService.ts` (`fetchAllBookings`, `fetchBookingChanges`, `fetchBookingsInRange`, `fetchDayBookings`).
 - **Known limitations:** KL-BOOK-002, KL-BOOK-005 (in-memory only, lost on app restart).
 
+## Multi-room custom bookings (read side, spec 003)
+
+- **Purpose:** show and account for every space of a custom-package booking created on Web Admin with several
+  spaces (`47b70b1`). Creating such bookings or changing their spaces is **not** on Mobile (Phase 2).
+- **Implementation status:** Implemented (WS2 Phase 1) · **Verification:** Test-backed for resolution, cache, grid
+  placement, occupancy, capacity, area spacing, search and the edit/location guards. Screens and device behaviour
+  are **pending device verification** (specs/003 quickstart).
+- **Behaviour**
+  - **Resolution (`bookingSpaces.ts`):** every booking mapper (`mapBooking`, `mapBookingDetail`,
+    `mapScheduleBooking`) resolves `room_id`, `room_ids` and `time_slots` into `roomIds` / `roomNames`, primary
+    first, as a union with duplicates and invalid ids dropped.
+    - `roomId` stays the primary; `roomName` is the display text of every space ("A, B").
+    - `spacesComplete` is true only for a well-formed slot list that agrees with `room_ids`.
+  - **Cache:** a complete change-feed record replaces the space set. A partial one (malformed, inconsistent, or
+    without slots) never shrinks it for the same primary (`keepKnownSpaces` in `applyBookingChanges`).
+  - **Day grid and Space Schedule:**
+    - the booking is drawn in every assigned space's column (`columnKeysFor`; Web parity);
+    - each column uses its own space's turnaround for occupancy, free time and clashes;
+    - combined capacity is shown, or nothing if any space's capacity is unknown;
+    - area spacing and walk-in fit check every assigned space;
+    - "Hide empty spaces" keeps secondary spaces.
+  - **Counted once:** counts, guests, the day summary, overlap pairs, CSV rows and actions stay one per booking.
+  - **Display and search:** lists, details, check-in, the Activity panel, desk search (any space name) and the CSV
+    Room column show every space.
+  - **Edit Booking:**
+    - spaces are read-only, and a time-slot pick never changes them;
+    - every save, including the override retry, sends the booking's own primary space and location
+      (`lockedEditFields`);
+    - Backend 409/422 messages are shown as before.
+  - **Location changes:** blocked for multi-room bookings, with "Changing the location of a multi-room booking is
+    not currently supported." This covers the bookings-table cell, Change Location sheet, Edit Booking's location
+    selector and the location request.
+  - **Advisory only:** Mobile's indicators don't replace the Backend's conflict checks.
+- **Rules:** BR-BOOKING-020. **Known limitations:** KL-BOOK-019 (deleted bookings show the primary space only),
+  KL-BOOK-013 (Space Schedule day cache, unchanged), KL-BOOK-008 (unchanged).
+- **Source references:** `src/lib/bookings/bookingSpaces.ts`, `src/lib/bookings/spaceScheduleGrid.ts`
+  (`columnKeysFor`, `mergeConflictsById`), `src/lib/calendar/dayGrid.ts`, `src/lib/calendar/dayGridSlots.ts`,
+  `src/lib/bookings/bookingSync.ts`, `src/app/bookings/edit-booking.tsx`, `src/components/ui/ChangeLocationSheet.tsx`.
+
 ## Cross-cutting prompts (change reason, blocked period, overlap override)
 
 - **Change reason:** any non-public request answered `422` with `errors.change_reason` (and no reason in the body) triggers `requestChangeReason` → `ChangeReasonHost` (bottom sheet with presets from `GET /api/bookings/change-reason-options`, min 3 chars) → one automatic retry with `change_reason`. The reason is kept on the thrown `ApiError` so a caller's own retry does not re-ask. (`src/lib/api.ts` `apiRequest`; `src/lib/changeReasonPrompt.ts`; `src/components/ui/ChangeReasonModal.tsx`.)

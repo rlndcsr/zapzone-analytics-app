@@ -911,3 +911,48 @@ describe("what the header's walk-in action means", () => {
     assert.equal(resolveWalkInTap({ ...setup(null), minute: AT(17) }), null);
   });
 });
+
+describe("multi-room bookings on the day grid (WS2 Phase 1)", () => {
+  const bank: ScheduleColumn = { key: "room-2", name: "Bank Heist", capacity: 6, roomId: 2, virtual: false };
+
+  it("shuts every space the booking holds, each for its own turnaround", () => {
+    const occupancy = buildOccupancy({
+      bookings: [{ ...booking("16:00", 60), roomIds: [1, 2] }],
+      schedules: buildColumnSchedules({
+        columns: [airlock, bank],
+        dayWindow: window({
+          rooms: [room({ room_id: 1, interval_minutes: 15 }), room({ room_id: 2, interval_minutes: 30 })],
+        }),
+      }),
+      knownRoomIds: new Set([1, 2]),
+    });
+    assert.deepEqual(occupancy.get("room-1"), [{ startMinutes: AT(16), endMinutes: AT(17, 15) }]);
+    assert.deepEqual(occupancy.get("room-2"), [{ startMinutes: AT(16), endMinutes: AT(17, 30) }]);
+  });
+
+  it("keeps a single-room booking's occupancy to its one space", () => {
+    const occupancy = buildOccupancy({
+      bookings: [booking("16:00", 60)],
+      schedules: buildColumnSchedules({ columns: [airlock, bank], dayWindow: window() }),
+      knownRoomIds: new Set([1, 2]),
+    });
+    assert.equal(occupancy.get("room-2"), undefined);
+    assert.equal(occupancy.get("room-1")?.length, 1);
+  });
+
+  it("finds an area-spacing clash through a booking's second space", () => {
+    const arena = window({
+      rooms: [
+        room({ room_id: 1, area_group: "Arena", stagger_minutes: 30 }),
+        room({ room_id: 2, area_group: "Arena", stagger_minutes: 30 }),
+        room({ room_id: 5, area_group: null, stagger_minutes: 0 }),
+      ],
+    });
+    // primary space 5 is outside the group; its second space 2 is a neighbour of the Airlock
+    const multi = { ...booking("17:10", 60, { roomId: 5 }), roomIds: [5, 2] };
+    const clash = areaStaggerClash({ column: airlock, dayWindow: arena, bookings: [multi], minute: AT(17) });
+    assert.equal(clash, multi);
+    const single = booking("17:10", 60, { roomId: 5 });
+    assert.equal(areaStaggerClash({ column: airlock, dayWindow: arena, bookings: [single], minute: AT(17) }), null);
+  });
+});

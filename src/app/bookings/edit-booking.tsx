@@ -63,6 +63,13 @@ import {
   type SummaryLine,
 } from "../../lib/bookings/bookingSummaryLines";
 import { guestOfHonorPayload } from "../../lib/bookings/guestOfHonorPayload";
+import {
+  isMultiSpace,
+  locationChangeBlocked,
+  lockedEditFields,
+  MULTI_ROOM_LOCATION_MESSAGE,
+  MULTI_ROOM_SPACES_NOTICE,
+} from "../../lib/bookings/bookingSpaces";
 import { toKey } from "../../lib/date/calendar";
 import { venueToday } from "../../lib/date/venueTime";
 import {
@@ -682,6 +689,10 @@ const EditBookingScreen = () => {
     return opts;
   }, [packages, detail]);
 
+  // A booking holding several spaces (made on Web Admin) keeps them all: its spaces and location
+  // are read-only here, and every save sends its own primary space (Phase 1, spec 003 FR-018/019).
+  const multiSpace = detail != null && isMultiSpace(detail);
+
   const roomOptions: Option[] = useMemo(() => {
     const opts = rooms.map((r) => ({ label: r.name, value: r.id }));
     if (
@@ -689,7 +700,8 @@ const EditBookingScreen = () => {
       !opts.some((o) => o.value === detail.roomId)
     ) {
       opts.unshift({
-        label: detail.roomName ?? "Current space",
+        // the primary's own name — roomName lists every space
+        label: detail.roomNames[0] ?? detail.roomName ?? "Current space",
         value: detail.roomId,
       });
     }
@@ -710,6 +722,7 @@ const EditBookingScreen = () => {
   // Changing the location resets the package, space, date, and time — exactly
   // like the web admin, since those are all location-scoped.
   const handleLocationChange = (v: string | number) => {
+    if (detail && locationChangeBlocked(detail)) return;
     const next = Number(v);
     if (next === locationId) return;
     setLocationId(next);
@@ -1015,8 +1028,12 @@ const EditBookingScreen = () => {
     input: BookingUpdateInput;
   } | null>(null);
 
-  const submitUpdate = async (input: BookingUpdateInput) => {
+  const submitUpdate = async (formInput: BookingUpdateInput) => {
     if (!detail) return;
+    // Every save — first try and the manager-override retry alike — passes here, so a multi-room
+    // booking always goes out with its own primary space and location, whatever the form holds:
+    // the server keeps the other spaces only while the primary is unchanged.
+    const input = lockedEditFields(detail, formInput);
     const token = getToken();
     if (!token) {
       Alert.alert("Not authenticated", "Please sign in again.");
@@ -1194,7 +1211,19 @@ const EditBookingScreen = () => {
             contentContainerStyle={{ paddingBottom: 24 }}
           >
             {/* Location */}
-            {isCompanyAdmin ? (
+            {multiSpace ? (
+              <>
+                <SectionHeader icon={MapPin} title="Location" />
+                <Text className="text-sm text-gray-900 dark:text-white">
+                  {detail?.locationName || "Current location"}
+                </Text>
+                <View className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/30 rounded-xl p-3 mt-2">
+                  <Text className="text-sm text-amber-800 dark:text-amber-300">
+                    {MULTI_ROOM_LOCATION_MESSAGE}
+                  </Text>
+                </View>
+              </>
+            ) : isCompanyAdmin ? (
               <>
                 <SectionHeader icon={MapPin} title="Location" />
                 <SelectField
@@ -1247,7 +1276,8 @@ const EditBookingScreen = () => {
                     )}
                     <Pressable
                       onPress={async () => {
-                        if (!requestToLocation) return;
+                        // never sent for a multi-room booking, whatever is on screen
+                        if (!requestToLocation || locationChangeBlocked(detail)) return;
                         setSubmittingRequest(true);
                         setRequestError(null);
                         try {
@@ -1356,7 +1386,16 @@ const EditBookingScreen = () => {
 
             {/* Space Assignment */}
             <SectionHeader icon={CalendarIcon} title="Space Assignment" />
-            {roomOptions.length === 0 ? (
+            {multiSpace ? (
+              <View>
+                <Text className="text-sm text-gray-900 dark:text-white">
+                  {detail?.roomName}
+                </Text>
+                <Text className="text-[11px] text-gray-400 dark:text-gray-500 mt-1.5">
+                  {MULTI_ROOM_SPACES_NOTICE}
+                </Text>
+              </View>
+            ) : roomOptions.length === 0 ? (
               <Text className="text-sm text-gray-400 dark:text-gray-500">
                 No spaces available for this location.
               </Text>
@@ -1532,7 +1571,8 @@ const EditBookingScreen = () => {
                         <Pressable
                           onPress={() => {
                             setTime(slot.startTime);
-                            if (slot.roomId != null) setRoomId(slot.roomId);
+                            // a multi-room booking keeps its spaces whichever time is picked
+                            if (slot.roomId != null && !multiSpace) setRoomId(slot.roomId);
                           }}
                           className={`rounded-xl border px-2 py-2 ${
                             active
@@ -1743,7 +1783,11 @@ const EditBookingScreen = () => {
             <BookingSummaryPanel
               packageName={packageDetail?.name ?? null}
               packagePrice={packageDetail?.price ?? null}
-              spaceName={rooms.find((r) => r.id === roomId)?.name ?? null}
+              spaceName={
+                multiSpace
+                  ? (detail?.roomName ?? null)
+                  : (rooms.find((r) => r.id === roomId)?.name ?? null)
+              }
               customerName={fullName}
               customerEmail={email}
               customerPhone={phone}

@@ -1,6 +1,7 @@
 import type { ScheduleBooking } from "../../services/bookingsService";
 import type { DayOff } from "../../services/dayOffsService";
 import { closureRangeIsValid } from "../dayOffClosure.ts";
+import { assignedRoomIds } from "./bookingSpaces.ts";
 import { cellSpanHeight, guaranteedExtraLines } from "./bookingCell.ts";
 import { guestNoteOf, staffNoteOf } from "./bookingNotes.ts";
 import { conflictsWith } from "./freeTime.ts";
@@ -75,6 +76,29 @@ export function columnKeyFor(
   return booking.packageId != null ? `pkg-${booking.packageId}` : "unassigned";
 }
 
+/** What the grid needs to know about where a booking sits. */
+export type ColumnPlaced = {
+  roomId: number | null;
+  packageId: number | null;
+  /** Every space it holds (multi-room custom bookings); empty reads `roomId`. */
+  roomIds?: readonly number[] | null;
+};
+
+/**
+ * Every column a booking appears in (Web `columnKeysFor`): one per assigned space shown here, or —
+ * holding none of them — the single column it has always used. Room-level occupancy only: counts
+ * and totals stay one per booking.
+ */
+export function columnKeysFor(
+  booking: ColumnPlaced,
+  knownRoomIds: ReadonlySet<number>,
+): string[] {
+  const keys = assignedRoomIds(booking)
+    .filter((id) => knownRoomIds.has(id))
+    .map((id) => `room-${id}`);
+  return keys.length > 0 ? keys : [columnKeyFor(booking, knownRoomIds)];
+}
+
 export function buildColumns({
   spaces,
   bookings,
@@ -82,14 +106,17 @@ export function buildColumns({
   knownRoomIds,
 }: {
   spaces: { id: number; name: string; capacity: number | null }[];
-  bookings: Pick<ScheduleBooking, "roomId" | "packageId" | "packageName">[];
+  bookings: (ColumnPlaced & Pick<ScheduleBooking, "packageName">)[];
   hideEmptySpaces: boolean;
   knownRoomIds: ReadonlySet<number>;
 }): ScheduleColumn[] {
+  // a space held as a booking's second or third space is not empty either
   const roomBookingCount = new Map<number, number>();
   for (const b of bookings) {
-    if (b.roomId != null && knownRoomIds.has(b.roomId)) {
-      roomBookingCount.set(b.roomId, (roomBookingCount.get(b.roomId) ?? 0) + 1);
+    for (const id of assignedRoomIds(b)) {
+      if (knownRoomIds.has(id)) {
+        roomBookingCount.set(id, (roomBookingCount.get(id) ?? 0) + 1);
+      }
     }
   }
   const roomColumns: ScheduleColumn[] = spaces
@@ -104,7 +131,8 @@ export function buildColumns({
 
   const virtualMap = new Map<string, ScheduleColumn>();
   for (const b of bookings) {
-    const key = columnKeyFor(b, knownRoomIds);
+    // room keys come all together or not at all, so the first says which kind it is
+    const [key] = columnKeysFor(b, knownRoomIds);
     if (key.startsWith("room-")) continue;
     if (!virtualMap.has(key)) {
       virtualMap.set(key, {
@@ -243,22 +271,24 @@ export function arrangeBookingsByColumn({
   const map = new Map<string, ArrangedBooking[]>();
   for (const c of columns) map.set(c.key, []);
   for (const b of bookings) {
-    const key = columnKeyFor(b, knownRoomIds);
-    const list = map.get(key);
-    if (!list) continue;
-    const startMin = timeToMinutes(b.time);
-    const rawEnd = startMin + Math.max(MIN_PLACED_MINUTES, b.durationMinutes);
-    const endMin = Math.min(timeWindow.end, rawEnd);
-    list.push({
-      booking: b,
-      startMin,
-      endMin,
-      endMinRaw: rawEnd,
-      lane: 0,
-      laneCount: 1,
-      clipped: rawEnd > timeWindow.end,
-      conflicts: [],
-    });
+    // a multi-room booking is drawn in each of its spaces — the same booking, opened by id
+    for (const key of columnKeysFor(b, knownRoomIds)) {
+      const list = map.get(key);
+      if (!list) continue;
+      const startMin = timeToMinutes(b.time);
+      const rawEnd = startMin + Math.max(MIN_PLACED_MINUTES, b.durationMinutes);
+      const endMin = Math.min(timeWindow.end, rawEnd);
+      list.push({
+        booking: b,
+        startMin,
+        endMin,
+        endMinRaw: rawEnd,
+        lane: 0,
+        laneCount: 1,
+        clipped: rawEnd > timeWindow.end,
+        conflicts: [],
+      });
+    }
   }
   for (const column of columns) {
     const list = map.get(column.key);
@@ -267,7 +297,7 @@ export function arrangeBookingsByColumn({
 
     const turnaround = turnaroundFor(column);
     const neighbours = activeBookings
-      .filter((b) => columnKeyFor(b, knownRoomIds) === column.key)
+      .filter((b) => columnKeysFor(b, knownRoomIds).includes(column.key))
       .map((b) => {
         const start = timeToMinutes(b.time);
         return {
@@ -384,9 +414,14 @@ export function computeCategoryOptions(
 
 export type DaySummary = { count: number; guests: number; unassigned: number };
 
-/** Bookings shown, total guests across them, and how many have no room. */
+/**
+ * Bookings shown, total guests across them, and how many hold no space here. Counted per booking,
+ * never per column: a booking in two spaces is still one booking with one party.
+ */
 export function computeDaySummary(
-  bookings: Pick<ScheduleBooking, "roomId" | "participants">[],
+  bookings: (Pick<ScheduleBooking, "roomId" | "participants"> & {
+    roomIds?: readonly number[] | null;
+  })[],
   knownRoomIds: ReadonlySet<number>,
 ): DaySummary {
   const guests = bookings.reduce(
@@ -394,9 +429,26 @@ export function computeDaySummary(
     0,
   );
   const unassigned = bookings.filter(
-    (b) => b.roomId == null || !knownRoomIds.has(b.roomId),
+    (b) => !assignedRoomIds(b).some((id) => knownRoomIds.has(id)),
   ).length;
   return { count: bookings.length, guests, unassigned };
+}
+
+/**
+ * One booking's clashes across every column it is drawn in, each other booking once (its
+ * largest overlap), in the order first seen — so a summary never lists the same clash twice.
+ */
+export function mergeConflictsById(
+  lists: readonly (readonly BookingClash[])[],
+): BookingClash[] {
+  const byId = new Map<number, BookingClash>();
+  for (const list of lists) {
+    for (const clash of list) {
+      const seen = byId.get(clash.booking.id);
+      if (!seen || clash.overlapMinutes > seen.overlapMinutes) byId.set(clash.booking.id, clash);
+    }
+  }
+  return [...byId.values()];
 }
 
 /* -------------------------------------------------------------- closures -- */

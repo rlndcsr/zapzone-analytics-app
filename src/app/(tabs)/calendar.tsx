@@ -38,12 +38,13 @@ import {
 } from "../../lib/bookings/freeTime";
 import {
   buildColumns,
-  columnKeyFor,
+  columnKeysFor,
   columnsSpanVenues,
   timeToMinutes,
   TURNAROUND_LABEL_MIN_HEIGHT,
   type ScheduleColumn,
 } from "../../lib/bookings/spaceScheduleGrid";
+import { combinedCapacity, holdsRoom } from "../../lib/bookings/bookingSpaces";
 import {
   computeSlotWindow,
   DAY_BLOCK_INSET,
@@ -1152,6 +1153,11 @@ const Calendar = () => {
     () => new Map(spaces.map((s) => [s.id, s])),
     [spaces],
   );
+  /** A multi-room booking is read against its spaces' combined capacity (Web `capacityFor`). */
+  const spaceCapacityById = useMemo(
+    () => new Map(spaces.map((s) => [s.id, s.capacity ?? null])),
+    [spaces],
+  );
   const locationNameById = useMemo(
     () => new Map(locations.map((l) => [l.id, l.name])),
     [locations],
@@ -1675,7 +1681,7 @@ const Calendar = () => {
       const packageName = fit.packageName ?? "the shortest package here";
       const clash =
         dayBookings
-          .filter((b) => columnKeyFor(b, knownRoomIds) === column.key)
+          .filter((b) => columnKeysFor(b, knownRoomIds).includes(column.key))
           .map((b) => ({ booking: b, start: timeToMinutes(b.time) }))
           .filter(({ start }) => start >= walkInMinute && start < endMinute)
           .sort((a, b) => a.start - b.start)[0]?.booking ?? null;
@@ -1683,7 +1689,7 @@ const Calendar = () => {
       // The area group includes this space, so the clash can be its own booking — calling that
       // "a space nearby" would name the wrong space.
       const areaClashIsHere =
-        !!fit.areaClash && fit.areaClash.roomId === column.roomId;
+        !!fit.areaClash && holdsRoom(fit.areaClash, column.roomId);
 
       // say which problem it is: something in the area starting too close, nothing here short
       // enough to finish before closing, or this walk-in running long
@@ -2808,7 +2814,11 @@ const Calendar = () => {
                                       placement={placement}
                                       scale={dayScale}
                                       windowStart={dayWindow.start}
-                                      capacity={column.capacity}
+                                      capacity={combinedCapacity(
+                                        placement.item,
+                                        column.capacity,
+                                        spaceCapacityById,
+                                      )}
                                       isToday={isVenueToday}
                                       nowMinutes={nowMinutes}
                                       onPress={() =>

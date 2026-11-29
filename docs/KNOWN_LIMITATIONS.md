@@ -127,6 +127,7 @@ KL-PRICE-003, KL-PHOTO-001, KL-ADMIN-005, KL-PLAT-002, KL-PLAT-003, KL-UI-005.
 | KL-BOOK-016 | No tests for screens, the cache module, or the reason/blocked retry | Test gap | — | Regressions | H | SV | Unit tests |
 | KL-BOOK-017 | Staff totals not enforced under default configuration (also KL-ATTR-007) | Security | `CheckoutTotalGuard::check`; `config/checkout.php` | A staff client can save any price | M | SV | Review deployed config |
 | KL-BOOK-018 | Remembered blocked-period confirmations are not cleared on sign-out | Limitation | `src/lib/blockedPeriodPrompt.ts` (`forgetAcknowledgements` is never called) | The same account can reuse a confirmation within 5 minutes after re-signing in. Keys embed the user id, so there is no cross-account reuse, and the server re-authorizes every continuation | L | SV | Wire to sign-out (spec 002 F-7) |
+| KL-BOOK-019 | Deleted bookings show only their primary space | Limitation (Backend) | `GET /api/bookings/trashed` (`BookingController::trashed`) doesn't load `timeSlots`, so `room_ids` falls back to `[room_id]`; Mobile `mapBooking` marks it partial | A deleted multi-room booking lists one space in the Deleted view; restore and refresh bring back every space | H | SV | Backend: load `SPACE_RELATIONS` in `trashed` (spec 003) |
 
 ## Attractions, events and check-in
 

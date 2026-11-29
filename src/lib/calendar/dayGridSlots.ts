@@ -9,9 +9,10 @@ import {
   WALK_IN_SNAP_MINUTES,
   type TimeRange,
 } from "../bookings/freeTime.ts";
+import { assignedRoomIds } from "../bookings/bookingSpaces.ts";
 import { packagesValidForSlot } from "../bookings/packageCandidates.ts";
 import {
-  columnKeyFor,
+  columnKeysFor,
   timeToMinutes,
   type ScheduleColumn,
 } from "../bookings/spaceScheduleGrid.ts";
@@ -126,26 +127,29 @@ export function buildOccupancy({
     durationMinutes: number;
     roomId: number | null;
     packageId: number | null;
+    roomIds?: readonly number[] | null;
   }[];
   schedules: Map<string, ColumnSchedule>;
   knownRoomIds: ReadonlySet<number>;
 }): Map<string, TimeRange[]> {
   const map = new Map<string, TimeRange[]>();
   for (const booking of bookings) {
-    const key = columnKeyFor(booking, knownRoomIds);
-    const schedule = schedules.get(key);
-    if (!schedule) continue;
-    const startMinutes = timeToMinutes(booking.time);
-    const range: TimeRange = {
-      startMinutes,
-      endMinutes:
-        startMinutes +
-        Math.max(SLOT_MINUTES, booking.durationMinutes) +
-        schedule.turnaround,
-    };
-    const list = map.get(key);
-    if (list) list.push(range);
-    else map.set(key, [range]);
+    // every space a booking holds is shut for it, plus that space's own turnaround
+    for (const key of columnKeysFor(booking, knownRoomIds)) {
+      const schedule = schedules.get(key);
+      if (!schedule) continue;
+      const startMinutes = timeToMinutes(booking.time);
+      const range: TimeRange = {
+        startMinutes,
+        endMinutes:
+          startMinutes +
+          Math.max(SLOT_MINUTES, booking.durationMinutes) +
+          schedule.turnaround,
+      };
+      const list = map.get(key);
+      if (list) list.push(range);
+      else map.set(key, [range]);
+    }
   }
   return map;
 }
@@ -519,6 +523,8 @@ export function nextBookableFrom({
 /** The least a booking has to say for the area-stagger rule to be applied to it. */
 export type StaggerBooking = {
   roomId: number | null;
+  /** Every space it holds; a multi-room booking starts in each of them (Web parity). */
+  roomIds?: readonly number[] | null;
   time: string | null;
 };
 
@@ -566,8 +572,7 @@ export function areaStaggerClash<B extends StaggerBooking>({
   return (
     bookings.find(
       (booking) =>
-        booking.roomId != null &&
-        peers.has(booking.roomId) &&
+        assignedRoomIds(booking).some((id) => peers.has(id)) &&
         Math.abs(timeToMinutes(booking.time) - minute) < gap,
     ) ?? null
   );

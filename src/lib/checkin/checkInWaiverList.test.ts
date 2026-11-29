@@ -213,6 +213,17 @@ describe("matchesDeskBookingSearch", () => {
     assert.equal(matchesDeskBookingSearch(booking, " "), true);
   });
 
+  it("finds a multi-room booking by any of its spaces, not only the first", () => {
+    const multi = {
+      ...booking,
+      roomName: "Party Room A",
+      roomNames: ["Party Room A", "Patio"],
+    } as unknown as CalendarBooking;
+    assert.equal(matchesDeskBookingSearch(multi, "patio"), true);
+    assert.equal(matchesDeskBookingSearch(multi, "party room a"), true);
+    assert.equal(matchesDeskBookingSearch(multi, "arena"), false);
+  });
+
   it("matches email, reference and room, ignoring case and extra spaces", () => {
     assert.equal(matchesDeskBookingSearch(booking, "SONOAXE@gmail"), true);
     assert.equal(matchesDeskBookingSearch(booking, "#BK20260926"), true);

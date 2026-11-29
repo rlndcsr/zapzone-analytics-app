@@ -473,3 +473,29 @@ describe("the Day grid's variable timeline — only booked slots grow", () => {
     assert.equal(scale.minuteAt(px), 10 * 60 + 7.5);
   });
 });
+
+describe("placing a multi-room booking (WS2 Phase 1)", () => {
+  const spaces = [
+    { id: 1, name: "Party Room A", capacity: 20 },
+    { id: 2, name: "Party Room B", capacity: 30 },
+  ];
+  const knownRoomIds = new Set([1, 2]);
+
+  it("draws it in every assigned space and clashes it only where a neighbour is", () => {
+    const multi = { ...booking({ id: 1, roomId: 1, time: "17:00", durationMinutes: 60 }), roomIds: [1, 2] };
+    const neighbour = { ...booking({ id: 2, roomId: 2, time: "17:30", durationMinutes: 30 }), roomIds: [2] };
+    const items = [multi, neighbour];
+    const placed = placeByColumn({
+      columns: buildColumns({ spaces, bookings: items, hideEmptySpaces: false, knownRoomIds }),
+      items,
+      window: computeSlotWindow(items),
+      knownRoomIds,
+    });
+    assert.deepEqual(placed.get("room-1")?.map((p) => p.item.id), [1]);
+    assert.deepEqual(placed.get("room-2")?.map((p) => p.item.id).sort(), [1, 2]);
+    assert.deepEqual(placed.get("room-1")![0].conflicts, []);
+    const inB = placed.get("room-2")!.find((p) => p.item.id === 1)!;
+    assert.deepEqual(inB.conflicts.map((c) => c.item.id), [2]);
+    assert.equal(inB.conflicts[0].overlapMinutes, 30);
+  });
+});

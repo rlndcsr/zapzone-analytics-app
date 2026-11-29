@@ -164,7 +164,8 @@ Backend paths below are in `zapzone-backend@ae877e2`; `BookingController` = `app
 - **Open questions:** Is Flexible mode expected to bypass server date rules? (KL-BOOK-011)
 
 ### BR-BOOKING-017 — Moving a booking to another location
-- **Rule:** `PATCH /api/bookings/{id}/location` requires access to both source and destination (managers/attendants are pinned to their location, so in practice only company admins move bookings); the room must belong to the destination; a booking that has a room cannot be left without one (422); room/area/break conflicts return 409 `conflicts` unless `force`; availability blocks at the destination apply (BR-AVAIL-001).
+- **Rule:** `PATCH /api/bookings/{id}/location` requires access to both source and destination (managers/attendants are pinned to their location, so in practice only company admins move bookings); the room must belong to the destination; a booking that has a room cannot be left without one (422); room/area/break conflicts return 409 `conflicts` unless `force`; availability blocks at the destination apply (BR-AVAIL-001). A multi-room custom booking can't be moved (422
+`MULTI_ROOM_MOVE_MESSAGE`); Mobile doesn't offer the move for it (BR-BOOKING-020).
 - **Workflow:** Change Location sheet (company admin, Manage Bookings), Edit Booking (company admin).
 - **Enforcement layer:** Backend (server-enforced); Mobile UI-only (Location column/picker shown to company admin only)
 - **Evidence:** `src/components/ui/ChangeLocationSheet.tsx`; `src/services/bookingsService.ts` (`updateBookingLocation`, `locationConflictsOf`); `BookingController::updateLocation`; `ScopesByAuthUser::guardLocationAccess`
@@ -173,7 +174,7 @@ Backend paths below are in `zapzone-backend@ae877e2`; `BookingController` = `app
 - **Open questions:** None
 
 ### BR-BOOKING-018 — Location change requests
-- **Rule:** Any staff with the booking in scope may request a move (`to_location_id` ≠ current, optional room at the destination, reason ≤ 1,000); only one pending request per booking (409). **Approve/reject are company-admin only** (403 otherwise); reject requires `review_notes`; approve returns 409 conflicts unless `force`. Mobile and web show Approve/Reject to destination-location staff too.
+- **Rule:** Any staff with the booking in scope may request a move (`to_location_id` ≠ current, optional room at the destination, reason ≤ 1,000); only one pending request per booking (409). **Approve/reject are company-admin only** (403 otherwise); reject requires `review_notes`; approve returns 409 conflicts unless `force`. Mobile and web show Approve/Reject to destination-location staff too. A request for a multi-room custom booking is refused (422); Mobile doesn't offer one for it (BR-BOOKING-020).
 - **Workflow:** Edit Booking (request), Location Requests (review).
 - **Enforcement layer:** Backend (server-enforced); Mobile UI-only / Web Admin reference behaviour (`canReview`) — disagree with backend
 - **Evidence:** `src/app/bookings/location-requests.tsx` (`canReview`); `src/services/locationChangeRequestsService.ts`; `app/Http/Controllers/Api/LocationChangeRequestController.php` (`store`, `approve`, `reject`); `zappoint@5de9d9e:src/pages/admin/bookings/LocationChangeRequests.tsx` (`canReview`)
@@ -189,6 +190,33 @@ Backend paths below are in `zapzone-backend@ae877e2`; `BookingController` = `app
 - **Exceptions:** None
 - **Verification:** Source-verified
 - **Open questions:** Should Manual Booking follow the server-saved amounts? (KL-BOOK-009)
+
+### BR-BOOKING-020 — Multi-room custom bookings (Mobile read side)
+- **Rule:**
+  - Only custom-package bookings may hold several spaces. Each space is a time slot with the booking's date, time
+    and length.
+  - The response carries `time_slots` and `room_ids` (primary first). `room_ids` is only `[room_id]` when the
+    slots weren't loaded.
+  - The Backend refuses:
+    - a changed `room_id` on a multi-room booking (422);
+    - an unapproved clash in any space (409, override allowed);
+    - moving a multi-room booking's location (`PATCH /location`, location requests, or `location_id` on update:
+      422).
+  - Mobile:
+    - shows every space and places the booking in every space column;
+    - counts the booking once;
+    - never sends a space or location change for a multi-room booking;
+    - doesn't create multi-room bookings.
+- **Workflow:** schedules, booking lists and details, check-in, Edit Booking, Change Location, Location Requests.
+- **Enforcement layer:** Backend (server-enforced). Mobile UI and submission guards (`lockedEditFields`,
+  `locationChangeBlocked`) are advisory mirrors.
+- **Evidence:** Backend `2bbd0fa` (`Booking::getRoomIdsAttribute`, `BookingController::update`/`updateLocation`,
+  `CustomPackagePricer::assess`/`moveRefusal`, `LocationChangeRequestController::store`). Web `47b70b1`
+  (`bookingSpaces.ts`, `DayScheduleGrid.tsx`, `SpaceSchedule.tsx`). Mobile `src/lib/bookings/bookingSpaces.ts`.
+- **Exceptions:** Deleted bookings: Backend `trashed` omits slots, so only the primary space is known (KL-BOOK-019).
+- **Verification:** Test-backed (`bookingSpaces.test.ts`, `bookingSync.test.ts`, `spaceScheduleGrid.test.ts`,
+  `dayGrid.test.ts`, `dayGridSlots.test.ts`). Device verification is pending.
+- **Open questions:** None (Phase 2 will add multi-room create/edit).
 
 ## Availability
 

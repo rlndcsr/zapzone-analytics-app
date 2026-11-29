@@ -142,6 +142,8 @@ export type SearchableBooking = {
   /** The real package name — never the display fallback. */
   packageNameRaw?: string | null;
   roomName?: string | null;
+  /** Every space a multi-room booking holds — any of them finds it. */
+  roomNames?: readonly string[] | null;
   locationName?: string | null;
 };
 
@@ -173,6 +175,7 @@ export function matchesDeskBookingSearch(
     b.customerPhone,
     b.packageNameRaw,
     b.roomName,
+    ...(b.roomNames ?? []),
     b.locationName,
   ]
     .filter(Boolean)
