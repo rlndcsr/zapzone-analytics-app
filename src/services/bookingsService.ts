@@ -17,10 +17,8 @@ import type { RecordingReply } from "../lib/payments/recordingOutcome";
 import { roomIsAvailable } from "../lib/rooms";
 import { normalizeCategory } from "../lib/venueCategories";
 import { bookingSpaceFields } from "../lib/bookings/bookingSpaces";
-import {
-  bookingFeePayload,
-  feeSupportIdOf,
-} from "../lib/pricing/appliedFeeIdentity";
+import { bookingUpdateBody } from "../lib/bookings/bookingUpdateBody";
+import { feeSupportIdOf } from "../lib/pricing/appliedFeeIdentity";
 import {
   bookingDisplayName,
   customBookingCategory,
@@ -176,6 +174,8 @@ export type BookingDetail = {
   roomIds: number[];
   roomNames: string[];
   spacesComplete: boolean;
+  /** A custom-package booking — the only kind that can hold several spaces (spec 006). */
+  isCustomPackage: boolean;
   customerName: string;
   customerEmail: string | null;
   customerPhone: string | null;
@@ -903,6 +903,7 @@ export function mapBookingDetail(b: RawBookingDetail): BookingDetail {
     roomIds: spaces.roomIds,
     roomNames: spaces.roomNames,
     spacesComplete: spaces.spacesComplete,
+    isCustomPackage: isCustomBooking(b),
     customerName: customerName(b.customer, b.guest_name),
     customerEmail: b.customer?.email ?? b.guest_email ?? null,
     customerPhone: b.customer?.phone ?? b.guest_phone ?? null,
@@ -2184,6 +2185,11 @@ export type BookingUpdateInput = {
   locationId?: number | null;
   packageId?: number | null;
   roomId?: number | null;
+  /**
+   * A custom booking's complete replacement space set, in order (spec 006). Sent only when
+   * non-empty; `roomId` must be its first. Omit it to keep the booking's spaces.
+   */
+  roomIds?: number[];
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;
@@ -2281,58 +2287,23 @@ export async function updateBooking(
   token: string,
   id: number,
   input: BookingUpdateInput,
+  /** Edit Booking (spec 006) classifies the raw reply; other callers leave it out. */
+  onReply?: (reply: { status: number | null; body: unknown }) => void,
 ): Promise<VisitFollowUpSummary | undefined> {
-  const body: Record<string, unknown> = {};
-  if (input.locationId != null) body.location_id = input.locationId;
-  if (input.packageId != null) body.package_id = input.packageId;
-  if (input.roomId != null) body.room_id = input.roomId;
-  if (input.customerName != null) body.guest_name = input.customerName;
-  if (input.customerEmail != null) body.guest_email = input.customerEmail;
-  if (input.customerPhone != null) body.guest_phone = input.customerPhone;
-  if (input.date != null) body.booking_date = input.date;
-  if (input.time != null) body.booking_time = input.time;
-  if (input.duration != null) body.duration = input.duration;
-  if (input.durationUnit != null) body.duration_unit = input.durationUnit;
-  if (input.participants != null) body.participants = input.participants;
-  if (input.status != null) body.status = input.status;
-  if (input.guestOfHonorName !== undefined)
-    body.guest_of_honor_name = input.guestOfHonorName;
-  if (input.guestOfHonorAge !== undefined)
-    body.guest_of_honor_age = input.guestOfHonorAge;
-  if (input.guestOfHonorGender !== undefined)
-    body.guest_of_honor_gender = input.guestOfHonorGender;
-  if (input.customerNotes !== undefined) body.notes = input.customerNotes;
-  if (input.sendEmail != null) body.send_notification = input.sendEmail;
-  if (input.additionalAddons !== undefined)
-    body.additional_addons = input.additionalAddons;
-  if (input.additionalAttractions !== undefined)
-    body.additional_attractions = input.additionalAttractions;
-  if (input.totalAmount !== undefined) body.total_amount = input.totalAmount;
-  if (input.discountAmount !== undefined)
-    body.discount_amount = input.discountAmount;
-  if (input.appliedFees !== undefined) {
-    // the same keys as always, plus each row's server-given fee_support_id (WS4 Phase 2)
-    body.applied_fees =
-      input.appliedFees && input.appliedFees.length > 0
-        ? input.appliedFees.map(bookingFeePayload)
-        : null;
-  }
-  // The discount list the reprice quote priced (its special swapped for the
-  // new visit's), sent as-is so the saved specials match the saved total.
-  if (input.appliedDiscounts !== undefined) {
-    body.applied_discounts =
-      input.appliedDiscounts && input.appliedDiscounts.length > 0
-        ? input.appliedDiscounts
-        : null;
-  }
-  if (input.amountPaid !== undefined) body.amount_paid = input.amountPaid;
-  if (input.paymentStatus !== undefined)
-    body.payment_status = input.paymentStatus;
-  if (input.changeReason) body.change_reason = input.changeReason;
-  if (input.overlapOverrideToken)
-    body.overlap_override_token = input.overlapOverrideToken;
+  // Built by a tested helper (lib/bookings/bookingUpdateBody): the same body as always; a space
+  // set that would empty the booking is refused here, before any request (spec 006 V3).
+  const body = bookingUpdateBody(input);
 
-  const res = await apiRequest(`/api/bookings/${id}`, { method: "PUT", token, body });
+  let status: number | null = null;
+  const res = await apiRequest(`/api/bookings/${id}`, {
+    method: "PUT",
+    token,
+    body,
+    onSuccessStatus: (s) => {
+      status = s;
+    },
+  });
+  onReply?.({ status, body: res });
   return followUpOf(res);
 }
 
@@ -2925,6 +2896,8 @@ export type CreateBookingInput = {
   /** The staff-filled terms of a custom package (backend CustomPackagePricer). */
   custom_package?: CustomPackagePayload;
   room_id?: number;
+  /** Several spaces for a custom package, in order; `room_id` is their first (spec 006). */
+  room_ids?: number[];
   type: "package";
   booking_date: string;
   booking_time: string;
@@ -3014,6 +2987,60 @@ export async function createBooking(
     rememberCheckoutToken("booking", refusal?.booking_id, refusal?.checkout_token);
     throw err;
   }
+  rememberCheckoutToken("booking", res.data.id, res.checkout_token);
+  return {
+    id: res.data.id,
+    referenceNumber: res.data.reference_number ?? null,
+    customerId: res.data.customer_id ?? null,
+    status: res.data.status ?? null,
+    totalAmount: Number(res.data.total_amount ?? 0),
+    amountPaid: Number(res.data.amount_paid ?? 0),
+  };
+}
+
+/**
+ * POST /api/bookings for Manual Booking (spec 006): the same request as {@link createBooking},
+ * but it hands back the reply's status and body for lib/bookings/bookingOutcome to classify — a
+ * 201 new booking, the 200 existing pending one, or a reply that proves nothing — instead of
+ * trusting any 2xx. Failures throw exactly as createBooking's do. Other callers keep
+ * createBooking unchanged.
+ */
+export async function createBookingWithOutcome(
+  token: string,
+  input: CreateBookingInput,
+): Promise<{ status: number | null; body: unknown }> {
+  let status: number | null = null;
+  let body: unknown;
+  try {
+    body = await apiRequest<unknown>("/api/bookings", {
+      method: "POST",
+      token,
+      body: input,
+      onSuccessStatus: (s) => {
+        status = s;
+      },
+    });
+  } catch (err) {
+    const refusal = err instanceof ApiError ? (err.body as { booking_id?: number; checkout_token?: unknown } | null) : null;
+    rememberCheckoutToken("booking", refusal?.booking_id, refusal?.checkout_token);
+    throw err;
+  }
+  return { status, body };
+}
+
+/**
+ * The booking a CONFIRMED create reply carries (call only after classifyCreateReply said
+ * "created" or "existing"): remembers its rollback token and maps it as createBooking does.
+ */
+export function createdBookingFrom(body: unknown): {
+  id: number;
+  referenceNumber: string | null;
+  customerId: number | null;
+  status: string | null;
+  totalAmount: number;
+  amountPaid: number;
+} {
+  const res = body as CreateBookingResponse;
   rememberCheckoutToken("booking", res.data.id, res.checkout_token);
   return {
     id: res.data.id,

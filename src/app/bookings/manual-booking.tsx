@@ -47,6 +47,7 @@ import {
   catalogErrorKey,
   centsToDollars,
   customGuestRange,
+  customBookingRequest,
   customPackagePayload,
   customQuoteFromInput,
   durationText,
@@ -62,6 +63,34 @@ import {
   type CustomFeeInput,
   type OneTimeAddOnInput,
 } from "../../lib/bookings/customBooking";
+import {
+  approvalFor,
+  flagSelection,
+  selectionBlocker,
+  spacesFingerprint,
+  SPACE_MESSAGES,
+  toggleSpace,
+  verifyAssignedSpaces,
+  type ApprovalBinding,
+} from "../../lib/bookings/spaceSelection";
+import {
+  classifyCreateFailure,
+  classifyCreateReply,
+  createdSpacesUnconfirmedNotice,
+  existingBookingNotice,
+  STALE_APPROVAL_NOTICE,
+  UNKNOWN_CREATE_NOTICE,
+  unresolvedCreatePrompt,
+  type CreateOutcome,
+} from "../../lib/bookings/bookingOutcome";
+import {
+  CREATE_ATTEMPT_KEY,
+  fingerprintHash,
+  runBookingAttempt,
+  unresolvedAttemptFor,
+  unresolvedAttemptsFor,
+} from "../../lib/bookings/bookingAttemptGuard";
+import { confirmUnresolvedAttempt } from "../../lib/bookings/attemptPrompt";
 import {
   fetchCustomPackageAddOns,
   type CustomCatalogAddOn,
@@ -163,7 +192,8 @@ import {
   SpecialDealNote,
 } from "../../components/pricing/SpecialPricingNotes";
 import {
-  createBooking,
+  createBookingWithOutcome,
+  createdBookingFrom,
   createLocationSpace,
   createPackageSpace,
   fetchAvailableTimeSlots,
@@ -532,8 +562,9 @@ const ManualBookingScreen = () => {
    *  produce a second card charge. */
   const lastSubmitAtRef = useRef(0);
 
-  // a manager's approval belongs to the booking it was given for
-  const overrideTokenRef = useRef<string | null>(null);
+  // A manager's approval belongs to the exact request it was given for (spec 006 F3): it is
+  // bound to that request's fingerprint and sent only while the request is unchanged.
+  const approvalRef = useRef<ApprovalBinding | null>(null);
   // One key per checkout attempt (lib/payments/checkoutKey). It survives an "already booked"
   // answer, so a second tap shows that answer again instead of booking a duplicate.
   const checkoutKeyRef = useRef(newCheckoutKey());
@@ -542,10 +573,16 @@ const ManualBookingScreen = () => {
   const [overrideGate, setOverrideGate] = useState<{
     conflicts: string[];
     onlineSlotsLost: string[];
+    /** The request the conflict was found for, and the session that sent it. */
+    fingerprint: string;
+    owner: string;
   } | null>(null);
+  // A custom package's spaces, in the order chosen — the first is the main space (spec 006).
+  const [customRoomIds, setCustomRoomIds] = useState<number[]>([]);
+  const [spaceResetNotice, setSpaceResetNotice] = useState<string | null>(null);
   useEffect(() => {
-    overrideTokenRef.current = null;
-  }, [pkg?.id, scheduledDate, scheduledTime, selectedRoomId]);
+    approvalRef.current = null;
+  }, [pkg?.id, scheduledDate, scheduledTime, selectedRoomId, customRoomIds]);
 
   // ---- Custom Package (web ManualBooking, zappoint 5de9d9e) ----------------
   // One built-in package staff fill in for this booking only. The server works
@@ -663,6 +700,9 @@ const ManualBookingScreen = () => {
   const pickCustomLocation = (id: number) => {
     setCustomLocationId(id);
     setSelectedRoomId(null);
+    // spaces belong to a location: a deliberate reset, and staff are told (spec 006 F1)
+    if (customRoomIds.length > 0) setSpaceResetNotice(SPACE_MESSAGES.reset);
+    setCustomRoomIds([]);
     setCustomAddOnQty({});
   };
 
@@ -680,6 +720,9 @@ const ManualBookingScreen = () => {
     setCustomParticipants("");
     setCustomAddOnQty({});
     setCustomShowErrors(false);
+    // a new custom form starts with no spaces
+    setCustomRoomIds([]);
+    setSpaceResetNotice(null);
     setCustomLocationId(
       canPickCustomLocation
         ? (selectedLocationId ??
@@ -725,6 +768,77 @@ const ManualBookingScreen = () => {
       alive = false;
     };
   }, [isCustom, customBookingLocationId, customRoomsAttempt]);
+
+  // Leaving the custom builder is a deliberate reset of its spaces.
+  useEffect(() => {
+    if (!isCustom) setCustomRoomIds((prev) => (prev.length > 0 ? [] : prev));
+  }, [isCustom]);
+
+  /** Selected spaces an authoritative list says need attention; a failed load flags nothing (F1). */
+  const customSpaceFlags = flagSelection(
+    customRoomIds,
+    customRoomsStatus === "ready"
+      ? { status: "ready", rooms: customRooms }
+      : { status: customRoomsStatus },
+  );
+
+  const toggleCustomSpace = (id: number) => {
+    setSpaceResetNotice(null);
+    const { selection, refused } = toggleSpace(customRoomIds, id);
+    if (refused === "max") Alert.alert("Space Selection", SPACE_MESSAGES.max);
+    setCustomRoomIds(selection);
+  };
+
+  /** A space that was just found or added joins the selection (never removes it). */
+  const appendCustomSpace = (id: number) => {
+    setSpaceResetNotice(null);
+    if (customRoomIds.includes(id)) return;
+    const { selection, refused } = toggleSpace(customRoomIds, id);
+    if (refused === "max") Alert.alert("Space Selection", SPACE_MESSAGES.max);
+    setCustomRoomIds(selection);
+  };
+
+  /**
+   * The request this screen would send, as the checkout key and a manager's approval see it
+   * (R1, R4): the same fields decide whether a retry is "the same checkout". The custom one
+   * carries the spaces in order, since the order picks the main space.
+   */
+  const attemptFingerprint = (): string => {
+    if (isCustom) {
+      const additionalAddons = customCatalogLines.map((l) => ({
+        addon_id: l.addOn.id,
+        quantity: l.quantity,
+        price_at_booking: l.addOn.price,
+      }));
+      return JSON.stringify([
+        "custom",
+        effectiveLocationId,
+        scheduledDate,
+        scheduledTime,
+        spacesFingerprint(customRoomIds),
+        customParticipants,
+        customPackagePayload(customTerms),
+        additionalAddons,
+      ]);
+    }
+    return JSON.stringify([pkg?.id ?? null, scheduledDate, scheduledTime, selectedRoomId ?? null, participants]);
+  };
+
+  /**
+   * Picks the checkout key for this request (R1). The unresolved create's own request — even
+   * after leaving and reopening this screen — reuses that attempt's key, so the server can
+   * recognise it; any other changed request gets a new key; an unchanged one keeps its key.
+   */
+  const keyForAttempt = (token: string, attempt: string) => {
+    // the unresolved entry for exactly this request, if any — never another request's key (V4)
+    const unresolved = unresolvedAttemptFor(token, CREATE_ATTEMPT_KEY, fingerprintHash(attempt));
+    if (unresolved?.checkoutKey) {
+      checkoutKeyRef.current = unresolved.checkoutKey;
+    } else if (checkoutAttemptRef.current !== null && checkoutAttemptRef.current !== attempt) {
+      checkoutKeyRef.current = newCheckoutKey();
+    }
+    checkoutAttemptRef.current = attempt;
+  };
 
   // The custom form's catalog add-ons: active, priced, at its location.
   useEffect(() => {
@@ -808,7 +922,7 @@ const ManualBookingScreen = () => {
     ? validateCustomTerms(customTerms, {
         participants: customParticipants,
         locationId: customBookingLocationId,
-        roomId: selectedRoomId,
+        roomId: customRoomIds[0] ?? null,
         catalog: customCatalogLines.map((l) => ({
           id: l.addOn.id,
           name: l.addOn.name,
@@ -885,7 +999,7 @@ const ManualBookingScreen = () => {
       if (!name || !token || creatingSpace) return;
       const listed = customRooms.find((r) => r.name.trim().toLowerCase() === name.toLowerCase());
       if (listed) {
-        setSelectedRoomId(listed.id);
+        appendCustomSpace(listed.id);
         setNewSpaceName("");
         return;
       }
@@ -899,7 +1013,7 @@ const ManualBookingScreen = () => {
         const room = await createLocationSpace(token, { name, locationId: locationAtStart });
         if (customLocationRef.current !== locationAtStart) return;
         setCustomRooms((prev) => (prev.some((r) => r.id === room.id) ? prev : [...prev, room]));
-        setSelectedRoomId(room.id);
+        appendCustomSpace(room.id);
         setNewSpaceName("");
       } catch (err) {
         Alert.alert("Couldn't add space", requestErrorMessage(err, "Please try again."));
@@ -967,6 +1081,8 @@ const ManualBookingScreen = () => {
     setScheduledDate("");
     setScheduledTime("");
     setSelectedRoomId(null);
+    // A custom package's spaces belong to its location, not its schedule: they are reset only by
+    // a location change or leaving the custom builder (spec 006 F1), never silently here.
     setNewSpaceName("");
     setSlots([]);
   };
@@ -1080,7 +1196,7 @@ const ManualBookingScreen = () => {
 
   // a manager's approval was for one location and one kind of booking
   useEffect(() => {
-    overrideTokenRef.current = null;
+    approvalRef.current = null;
   }, [effectiveLocationId, isCustom]);
 
   // Flexible mode takes any typed time, so the venue's timed closures are
@@ -1117,10 +1233,10 @@ const ManualBookingScreen = () => {
         : start + 1;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    if (!isCustomSlotClosed(flexibleDayOffs, scheduledDate, start, end, selectedRoomId, today))
+    if (!isCustomSlotClosed(flexibleDayOffs, scheduledDate, start, end, customRoomIds, today))
       return null;
     return "This time is inside a blocked period. Guests cannot book it online; you will be asked to confirm when you save.";
-  }, [isCustom, scheduledDate, scheduledTime, customTerms.durationMinutes, selectedRoomId, flexibleDayOffs]);
+  }, [isCustom, scheduledDate, scheduledTime, customTerms.durationMinutes, customRoomIds, flexibleDayOffs]);
 
   const flexibleClosureWarning = useMemo(() => {
     if (bookingMode !== "flexible" || !pkg || !scheduledDate || !scheduledTime)
@@ -1390,6 +1506,13 @@ const ManualBookingScreen = () => {
         Alert.alert("Check the custom package", problem);
         return;
       }
+      // never an empty set, never a space an authoritative list no longer offers (spec 006 F1)
+      const spaceProblem = selectionBlocker(customRoomIds, customSpaceFlags);
+      if (spaceProblem) {
+        setCustomShowErrors(true);
+        Alert.alert("Space Selection", spaceProblem);
+        return;
+      }
     } else {
       // Backstop for the disabled button: never charge on an unchecked special.
       if (specialBlocker) {
@@ -1437,6 +1560,8 @@ const ManualBookingScreen = () => {
     submitLockRef.current = true;
     setSubmitting(true);
     setIsProcessingPayment(chargesCard);
+    /** The request fingerprint this submission sends (checkout key and approval binding). */
+    let attempt = "";
     try {
       let bookingInput: CreateBookingInput;
       /** What is collected now: recorded in-store, or charged to the card. */
@@ -1460,61 +1585,44 @@ const ManualBookingScreen = () => {
         const appliedFees = toAppliedFees(customQuote);
         const participantsCount = Number(customParticipants);
 
-        // a retry with different terms is a new checkout, as for packages
-        const attempt = JSON.stringify([
-          "custom",
-          effectiveLocationId,
-          scheduledDate,
-          scheduledTime,
-          selectedRoomId ?? null,
-          customParticipants,
-          customPackage,
-          additionalAddons,
-        ]);
-        if (checkoutAttemptRef.current !== null && checkoutAttemptRef.current !== attempt) {
-          checkoutKeyRef.current = newCheckoutKey();
-        }
-        checkoutAttemptRef.current = attempt;
+        // a retry with different terms or spaces is a new checkout, as for packages (R1)
+        attempt = attemptFingerprint();
+        keyForAttempt(token, attempt);
 
-        bookingInput = {
-          overlap_override_token: overrideTokenRef.current ?? undefined,
-          checkout_key: checkoutKeyRef.current,
-          guest_name: customerName.trim(),
-          guest_email: email.trim() || undefined,
-          guest_phone: phone.trim() || undefined,
-          guest_address: address.trim() || undefined,
-          guest_city: city.trim() || undefined,
-          guest_state: stateField.trim() || undefined,
-          guest_zip: zip.trim() || undefined,
-          guest_country: country.trim() || undefined,
-          location_id: effectiveLocationId,
-          package_id: null,
-          custom_package: customPackage,
-          room_id: selectedRoomId ?? undefined,
-          type: "package",
-          booking_date: scheduledDate,
-          booking_time: scheduledTime,
+        // the request is built by a tested helper (lib/bookings/customBooking): one space is
+        // exactly the earlier request, several add `room_ids` in the order chosen
+        bookingInput = customBookingRequest({
+          overrideToken: approvalFor(approvalRef.current, attempt),
+          checkoutKey: checkoutKeyRef.current,
+          guest: {
+            name: customerName,
+            email,
+            phone,
+            address,
+            city,
+            state: stateField,
+            zip,
+            country,
+          },
+          locationId: effectiveLocationId,
+          customPackage,
+          spaces: customRoomIds,
+          date: scheduledDate,
+          time: scheduledTime,
           participants: participantsCount,
-          duration: customPackage.duration_minutes,
-          duration_unit: "minutes",
-          total_amount: customTotal,
-          amount_paid: paidNow,
-          payment_method: paymentMethod,
+          total: customTotal,
+          amountPaid: paidNow,
+          paymentMethod,
           status,
-          payment_status:
-            paymentMethod === "paylater" ? "pending" : derivePaymentStatus(paidNow, customTotal),
-          is_manual_entry: true,
-          skip_date_validation: bookingMode === "flexible",
-          notes: notes.trim() || undefined,
-          additional_addons: additionalAddons.length ? additionalAddons : undefined,
-          created_by: user?.id,
-          guest_of_honor_name: gohName.trim() || undefined,
-          guest_of_honor_age: gohAge.trim() ? Number(gohAge) : undefined,
-          guest_of_honor_gender: gohGender || undefined,
-          sent_email_to_staff: sendEmailToStaff,
-          applied_fees: appliedFees.length ? appliedFees : null,
-          send_email: sendEmail,
-        };
+          flexible: bookingMode === "flexible",
+          notes,
+          additionalAddons,
+          createdBy: user?.id,
+          guestOfHonor: { name: gohName, age: gohAge, gender: gohGender },
+          sendEmailToStaff,
+          appliedFees,
+          sendEmail,
+        });
         chargeOrderId = `C${effectiveLocationId}-${String(Date.now()).slice(-8)}`;
         chargeDescription = `Manual Booking: ${customTerms.name.trim()}`;
       } else {
@@ -1572,14 +1680,11 @@ const ManualBookingScreen = () => {
 
       // a retry for a different package, time, space or party size is a new
       // checkout: keeping the old key would be told the earlier booking went through
-      const attempt = JSON.stringify([pkg.id, scheduledDate, scheduledTime, selectedRoomId ?? null, participants]);
-      if (checkoutAttemptRef.current !== null && checkoutAttemptRef.current !== attempt) {
-        checkoutKeyRef.current = newCheckoutKey();
-      }
-      checkoutAttemptRef.current = attempt;
+      attempt = attemptFingerprint();
+      keyForAttempt(token, attempt);
 
       bookingInput = {
-        overlap_override_token: overrideTokenRef.current ?? undefined,
+        overlap_override_token: approvalFor(approvalRef.current, attempt) ?? undefined,
         checkout_key: checkoutKeyRef.current,
         guest_name: customerName.trim(),
         guest_email: email.trim() || undefined,
@@ -1632,7 +1737,113 @@ const ManualBookingScreen = () => {
       chargeDescription = `Manual Booking: ${pkg.name}`;
       }
 
-      const { id, referenceNumber, customerId } = await createBooking(token, bookingInput);
+      // Every create goes through the session's attempt guard (spec 006 F2): one at a time, and
+      // an earlier create whose outcome is unknown must be acknowledged before another goes.
+      const unresolved = unresolvedAttemptsFor(token, CREATE_ATTEMPT_KEY);
+      if (unresolved.length > 0 && !(await confirmUnresolvedAttempt(unresolvedCreatePrompt(unresolved)))) {
+        return;
+      }
+      // the spaces this request asks for, as sent (V1)
+      const sentSpaces = isCustom ? [...customRoomIds] : [];
+      const sentApproval = bookingInput.overlap_override_token != null;
+      const sentInput = bookingInput;
+      const run = await runBookingAttempt({
+        owner: token,
+        key: CREATE_ATTEMPT_KEY,
+        fingerprint: fingerprintHash(attempt),
+        checkoutKey: sentInput.checkout_key ?? null,
+        acknowledged: unresolved.length > 0,
+        summary: `${scheduledDate} ${scheduledTime}${
+          isCustom ? `, ${customRoomIds.length} space${customRoomIds.length === 1 ? "" : "s"}` : ""
+        }`,
+        perform: async (): Promise<{ outcome: CreateOutcome; body?: unknown; error?: unknown }> => {
+          try {
+            const reply = await createBookingWithOutcome(token, sentInput);
+            return { outcome: classifyCreateReply(reply), body: reply.body };
+          } catch (error) {
+            const failure =
+              error instanceof ApiError ? { status: error.status, body: error.status === 0 ? undefined : error.body } : null;
+            return { outcome: classifyCreateFailure(failure), error };
+          }
+        },
+        resolutionOf: ({ outcome }) =>
+          outcome.kind === "created"
+            ? "confirmed"
+            : outcome.kind === "existing" || outcome.kind === "alreadyBooked"
+              ? "identified"
+              : outcome.kind === "unknown"
+                ? "unknown"
+                : "other",
+        isOwnerCurrent: () => getToken() === token,
+      });
+      // one approval, one request: the server spends the token whatever the answer
+      if (sentApproval) approvalRef.current = null;
+
+      if (run.kind === "stale") return; // signed out or switched account meanwhile
+      if (run.kind === "blocked") {
+        Alert.alert("Booking in progress", "This booking is already being saved. Wait for it to finish.");
+        return;
+      }
+      if (run.kind === "needsAcknowledgement") {
+        const notice = unresolvedCreatePrompt(run.attempts);
+        Alert.alert(notice.title, notice.message);
+        return;
+      }
+      const { outcome } = run.result;
+      if (outcome.kind === "unknown") {
+        // It may have been saved: keep the form and its checkout key, take no payment, and say so.
+        markBookingsStale();
+        Alert.alert(UNKNOWN_CREATE_NOTICE.title, UNKNOWN_CREATE_NOTICE.message);
+        return;
+      }
+      if (outcome.kind === "alreadyBooked") {
+        // The server names the booking this checkout already made — never pay for it again here.
+        markBookingsStale();
+        const notice = existingBookingNotice(outcome.referenceNumber);
+        Alert.alert(notice.title, notice.message);
+        return;
+      }
+      if (outcome.kind === "approvable" || outcome.kind === "refused") {
+        // the server refused before saving anything: the existing handlers below explain it
+        throw run.result.error;
+      }
+      if (outcome.kind === "existing") {
+        // The server's existing pending booking for this checkout. A booking id alone doesn't
+        // prove another card charge or payment record is safe (R2), so none is started here.
+        createdBookingFrom(run.result.body);
+        approvalRef.current = null;
+        setOverrideGate(null);
+        checkoutKeyRef.current = newCheckoutKey();
+        markBookingsStale();
+        const notice = existingBookingNotice(outcome.referenceNumber);
+        Alert.alert(notice.title, notice.message, [{ text: "Done", onPress: () => router.back() }]);
+        return;
+      }
+
+      // A confirmed NEW booking (201).
+      const { id, referenceNumber, customerId } = createdBookingFrom(run.result.body);
+
+      // Several spaces: the booking id proves the booking exists, not that every space was
+      // reserved (an older server keeps only the first). Unless the reply's own space set is the
+      // one asked for, no payment starts and staff check the booking (spec 006 V1).
+      if (sentSpaces.length > 1) {
+        const check = verifyAssignedSpaces((run.result.body as { data?: unknown } | null)?.data, sentSpaces);
+        if (check.kind !== "confirmed") {
+          approvalRef.current = null;
+          setOverrideGate(null);
+          checkoutKeyRef.current = newCheckoutKey();
+          markBookingsStale();
+          const notice = createdSpacesUnconfirmedNotice(
+            referenceNumber ?? `#${id}`,
+            sentSpaces.length,
+            check.kind === "contradicted" ? check.heldNames : null,
+          );
+          Alert.alert(notice.title, notice.message, [{ text: "Done", onPress: () => router.back() }]);
+          return;
+        }
+      }
+
+      // Confirmed: the existing payment sequence follows.
 
       // Record the collected amount as an in-store payment (matches the web). The
       // booking stands whatever happens here — but unlike the web, a payment that
@@ -1730,7 +1941,7 @@ const ManualBookingScreen = () => {
       }
 
       // the approval was for this booking, now saved — it must not reach another one
-      overrideTokenRef.current = null;
+      approvalRef.current = null;
       setOverrideGate(null);
       // this attempt is finished: the next booking from this screen is a new checkout
       checkoutKeyRef.current = newCheckoutKey();
@@ -1768,7 +1979,8 @@ const ManualBookingScreen = () => {
           .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
           .map((reason) => `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`);
         if (conflicts.length > 0) {
-          setOverrideGate({ conflicts, onlineSlotsLost: [] });
+          // bound to the request it was found for, and to this session (F3, R4)
+          setOverrideGate({ conflicts, onlineSlotsLost: [], fingerprint: attempt, owner: token });
           return;
         }
       }
@@ -2581,8 +2793,10 @@ const ManualBookingScreen = () => {
                     locationId={customBookingLocationId}
                     rooms={customRooms}
                     status={customRoomsStatus}
-                    selectedRoomId={selectedRoomId}
-                    onSelect={setSelectedRoomId}
+                    selectedRoomIds={customRoomIds}
+                    flags={customSpaceFlags}
+                    onToggle={toggleCustomSpace}
+                    resetNotice={spaceResetNotice}
                     onRetry={() => setCustomRoomsAttempt((n) => n + 1)}
                     newSpaceName={newSpaceName}
                     onNewSpaceName={setNewSpaceName}
@@ -3497,8 +3711,16 @@ const ManualBookingScreen = () => {
           void handleSubmit();
         }}
         onApproved={(token) => {
-          overrideTokenRef.current = token;
+          const gate = overrideGate;
           setOverrideGate(null);
+          // The approval is for the request the conflict was found for, in this session. If either
+          // changed since, it is never sent (F3, R4) — staff review and save again.
+          if (!gate || getToken() !== gate.owner || attemptFingerprint() !== gate.fingerprint) {
+            approvalRef.current = null;
+            Alert.alert(STALE_APPROVAL_NOTICE.title, STALE_APPROVAL_NOTICE.message);
+            return;
+          }
+          approvalRef.current = { token, fingerprint: gate.fingerprint };
           // the first attempt already armed the double-tap guard; this approved retry is not one
           lastSubmitAtRef.current = 0;
           void handleSubmit();

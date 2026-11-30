@@ -8,6 +8,9 @@ import {
   isPackageTimeSlotRestricted,
   type PackageClosureDayOff,
 } from "./packageCandidates.ts";
+import { derivePaymentStatus } from "../payments/paymentState.ts";
+import { createSpaceFields } from "./spaceSelection.ts";
+import type { CreateBookingInput } from "../../services/bookingsService";
 
 export type CustomPricingType = "per_booking" | "per_guest";
 export type CustomFeeType = "flat" | "percent";
@@ -647,24 +650,106 @@ export function validateCustomTerms(
 /**
  * Whether a custom booking's time runs into a closure (web customClosureWarning).
  * A custom booking has no package, so closures aimed at packages never reach it;
- * a closure aimed at spaces reaches it only when its space is one of them; a
- * location-wide closure always does.
+ * a closure aimed at spaces reaches it when ANY of its spaces is one of them (it
+ * can hold several — spec 006); a location-wide closure always does.
  */
 export function isCustomSlotClosed(
   dayOffs: PackageClosureDayOff[],
   dateKey: string,
   startMinutes: number,
   endMinutes: number,
-  roomId: number | null,
+  roomIds: number | null | readonly number[],
   today: Date,
 ): boolean {
+  const held = Array.isArray(roomIds) ? roomIds : roomIds != null ? [roomIds] : [];
   const reaching = dayOffs
     .filter((off) => {
       if (off.packageIds.length > 0) return false;
-      if (off.roomIds.length > 0) return roomId != null && off.roomIds.includes(roomId);
+      if (off.roomIds.length > 0) return held.some((id) => off.roomIds.includes(id));
       return true;
     })
     // Read every remaining closure as location-wide for the shared check below.
     .map((off) => ({ ...off, packageIds: [], roomIds: [] }));
   return isPackageTimeSlotRestricted(reaching, -1, dateKey, startMinutes, endMinutes, today);
+}
+
+// ---------------------------------------------------------------------------
+// The create request Manual Booking sends for a custom package (spec 006). Moved here verbatim
+// from manual-booking.tsx (d4964e9) so the request can be frozen in a test; the only change is
+// that the space fields come from the ordered selection: one space is exactly the old
+// `room_id`, several add `room_ids` (spaceSelection.createSpaceFields).
+
+export type CustomBookingRequestInput = {
+  overrideToken: string | null;
+  checkoutKey: string;
+  guest: {
+    name: string;
+    email: string;
+    phone: string;
+    address: string;
+    city: string;
+    state: string;
+    zip: string;
+    country: string;
+  };
+  locationId: number;
+  customPackage: CustomPackagePayload;
+  spaces: readonly number[];
+  date: string;
+  time: string;
+  participants: number;
+  total: number;
+  amountPaid: number;
+  paymentMethod: CreateBookingInput["payment_method"];
+  status: CreateBookingInput["status"];
+  flexible: boolean;
+  notes: string;
+  additionalAddons: NonNullable<CreateBookingInput["additional_addons"]>;
+  createdBy: number | undefined;
+  guestOfHonor: { name: string; age: string; gender: CreateBookingInput["guest_of_honor_gender"] | "" | null };
+  sendEmailToStaff: boolean;
+  appliedFees: CustomAppliedFee[];
+  sendEmail: boolean;
+};
+
+export function customBookingRequest(p: CustomBookingRequestInput): CreateBookingInput {
+  return {
+    overlap_override_token: p.overrideToken ?? undefined,
+    checkout_key: p.checkoutKey,
+    guest_name: p.guest.name.trim(),
+    guest_email: p.guest.email.trim() || undefined,
+    guest_phone: p.guest.phone.trim() || undefined,
+    guest_address: p.guest.address.trim() || undefined,
+    guest_city: p.guest.city.trim() || undefined,
+    guest_state: p.guest.state.trim() || undefined,
+    guest_zip: p.guest.zip.trim() || undefined,
+    guest_country: p.guest.country.trim() || undefined,
+    location_id: p.locationId,
+    package_id: null,
+    custom_package: p.customPackage,
+    ...createSpaceFields(p.spaces),
+    type: "package",
+    booking_date: p.date,
+    booking_time: p.time,
+    participants: p.participants,
+    duration: p.customPackage.duration_minutes,
+    duration_unit: "minutes",
+    total_amount: p.total,
+    amount_paid: p.amountPaid,
+    payment_method: p.paymentMethod,
+    status: p.status,
+    payment_status:
+      p.paymentMethod === "paylater" ? "pending" : derivePaymentStatus(p.amountPaid, p.total),
+    is_manual_entry: true,
+    skip_date_validation: p.flexible,
+    notes: p.notes.trim() || undefined,
+    additional_addons: p.additionalAddons.length ? p.additionalAddons : undefined,
+    created_by: p.createdBy,
+    guest_of_honor_name: p.guestOfHonor.name.trim() || undefined,
+    guest_of_honor_age: p.guestOfHonor.age.trim() ? Number(p.guestOfHonor.age) : undefined,
+    guest_of_honor_gender: p.guestOfHonor.gender || undefined,
+    sent_email_to_staff: p.sendEmailToStaff,
+    applied_fees: p.appliedFees.length ? p.appliedFees : null,
+    send_email: p.sendEmail,
+  };
 }

@@ -205,18 +205,88 @@ Backend paths below are in `zapzone-backend@ae877e2`; `BookingController` = `app
   - Mobile:
     - shows every space and places the booking in every space column;
     - counts the booking once;
-    - never sends a space or location change for a multi-room booking;
-    - doesn't create multi-room bookings.
+    - never sends a location change for a multi-room booking;
+    - since spec 006, creates and edits multi-room custom bookings under BR-BOOKING-021.
 - **Workflow:** schedules, booking lists and details, check-in, Edit Booking, Change Location, Location Requests.
-- **Enforcement layer:** Backend (server-enforced). Mobile UI and submission guards (`lockedEditFields`,
-  `locationChangeBlocked`) are advisory mirrors.
+- **Enforcement layer:** Backend (server-enforced). Mobile UI and submission guards (`lockedEditFields` for
+  incomplete or non-custom data, `locationChangeBlocked`) are advisory mirrors.
 - **Evidence:** Backend `2bbd0fa` (`Booking::getRoomIdsAttribute`, `BookingController::update`/`updateLocation`,
   `CustomPackagePricer::assess`/`moveRefusal`, `LocationChangeRequestController::store`). Web `47b70b1`
   (`bookingSpaces.ts`, `DayScheduleGrid.tsx`, `SpaceSchedule.tsx`). Mobile `src/lib/bookings/bookingSpaces.ts`.
 - **Exceptions:** Deleted bookings: Backend `trashed` omits slots, so only the primary space is known (KL-BOOK-019).
 - **Verification:** Test-backed (`bookingSpaces.test.ts`, `bookingSync.test.ts`, `spaceScheduleGrid.test.ts`,
   `dayGrid.test.ts`, `dayGridSlots.test.ts`). Device verification is pending.
-- **Open questions:** None (Phase 2 will add multi-room create/edit).
+- **Open questions:** None. Creating and editing: BR-BOOKING-021.
+
+### BR-BOOKING-021 — Choosing and changing a custom booking's spaces (Mobile write side, spec 006)
+- **Rule:**
+  - **Where:** Manual Booking (creating a custom package) and Edit Booking. Edit only for a custom booking whose
+    fresh detail proves its complete space set; otherwise its spaces stay read-only under BR-BOOKING-020.
+  - **Selection:**
+    - Staff pick 1–20 distinct spaces as chips. The tap order is the order: the first is the main (primary) space,
+      tagged "Main", and removing it promotes the next.
+    - A switched-off space can't be newly picked. One the booking already holds may stay, go, or come back.
+    - Spaces are reset only by a location change or by entering or leaving the custom builder.
+    - A successful room list that no longer offers a picked space flags it and blocks saving. A failed list
+      changes nothing.
+    - Package bookings stay single-space everywhere.
+  - **Requests:**
+    - **Create:** one space is exactly the earlier request (`room_id`). Several add `room_ids` in order, with
+      `room_id` the first.
+    - **Edit:** a single-space booking that stays single sends `room_id` only; an unchanged multi-space set sends the
+      main space only (the server keeps and re-times every space). Any other change sends the full ordered
+      `room_ids`.
+    - An empty set is never sent: the Backend would delete every slot.
+    - No money field changes for spaces, and a room-only change triggers no repricing.
+    - A booking holding several spaces never changes location on Mobile.
+  - **Checkout key:**
+    - Manual Booking's key belongs to the request, including the ordered spaces. It rotates only when a submitted
+      request differs.
+    - An unknown outcome keeps it, and the same request reuses it later in the session, even after leaving the
+      screen.
+  - **Approvals:** a manager's override is bound to the exact request (and session, and booking on edit) it was
+    given for. It is used once, and discarded if the form changed.
+  - **Outcomes:**
+    - A create is new only on a 201 with a valid booking id; only then do card charges or WS5 payment recording
+      start.
+    - A 200 (the server's existing pending booking for this key) or `ALREADY_BOOKED` names that booking and starts
+      no payment.
+    - 403, 409 or 422 with the controller's body are refusals.
+    - Everything else is "Booking status unknown" / "Changes not confirmed". Nothing is retried, and the form is
+      kept.
+  - **Space confirmation:** for a new multi-space booking, or an explicit replacement set on edit, a booking id
+    isn't enough. The reply's own complete space set must equal the request (main first). Otherwise the booking is
+    reported saved but staff check its spaces, and on create no payment starts.
+  - **Unknown-outcome guard:**
+    - One attempt at a time per create or per booking edit, per session.
+    - Each unknown request is kept as its own entry (up to 20), with its fingerprint and key, so a later request
+      never replaces an earlier one.
+    - Any open entry must be acknowledged before another attempt.
+    - An entry is cleared only by that same request being confirmed, or by the server naming the booking its key
+      made. Never by another request succeeding, a refresh, a refusal or a new key.
+  - **Empty sets:** the update body refuses an empty or invalid space set, or a `room_id` ≤ 0, before any request.
+  - **Release prerequisite:** Backend `2bbd0fa` or later must be live first.
+- **Workflow:** Manual Booking (custom package), Edit Booking.
+- **Enforcement layer:**
+  - Backend (server-enforced): spaces, location, conflicts, the override token and the checkout-key replay.
+  - Mobile UI and client logic: selection rules, request shaping, the approval binding and the guard. These are
+    integrity aids, not authorisation.
+- **Evidence:**
+  - Backend `2bbd0fa` (`BookingController::store`/`update`/`syncRoomSlots`/`earlierAttempt`/`isUnchangedRetryOf`,
+    `CustomPackagePricer::assess`, `OverridePinController`).
+  - Web `47b70b1` (`ManualBooking.tsx`, `EditBooking.tsx`).
+  - Mobile `src/lib/bookings/spaceSelection.ts`, `bookingOutcome.ts`, `bookingAttemptGuard.ts`,
+    `customBooking.ts` (`customBookingRequest`), `src/components/bookings/SpaceChips.tsx`.
+- **Exceptions:**
+  - The "Main" tag, the stale-space flags, unknown-outcome handling, the approval binding and no payment on an
+    existing booking go beyond Web (approved).
+  - No location moves for multi-space bookings (Q1).
+- **Verification:**
+  - Test-backed: `spaceSelection.test.ts`, `bookingOutcome.test.ts`, `bookingAttemptGuard.test.ts` and
+    `customBookingRequest.test.ts` (including the frozen single-space request).
+  - Screen wiring is checked by type checks and review.
+  - Device and integration checks are pending (specs/006 quickstart).
+- **Open questions:** None. See KL-BOOK-020 to KL-BOOK-026.
 
 ## Availability
 

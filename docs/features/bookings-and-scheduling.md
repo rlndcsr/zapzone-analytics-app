@@ -189,8 +189,9 @@
 
 ## Multi-room custom bookings (read side, spec 003)
 
-- **Purpose:** show and account for every space of a custom-package booking created on Web Admin with several
-  spaces (`47b70b1`). Creating such bookings or changing their spaces is **not** on Mobile (Phase 2).
+- **Purpose:** show and account for every space of a custom-package booking with several spaces (`47b70b1`).
+  Since WS2 Phase 2 (spec 006), Mobile also creates such bookings (Manual Booking) and changes their spaces (Edit
+  Booking); see "Multi-room creation and editing" below.
 - **Implementation status:** Implemented (WS2 Phase 1) · **Verification:** Test-backed for resolution, cache, grid
   placement, occupancy, capacity, area spacing, search and the edit/location guards. Screens and device behaviour
   are **pending device verification** (specs/003 quickstart).
@@ -211,7 +212,7 @@
   - **Counted once:** counts, guests, the day summary, overlap pairs, CSV rows and actions stay one per booking.
   - **Display and search:** lists, details, check-in, the Activity panel, desk search (any space name) and the CSV
     Room column show every space.
-  - **Edit Booking:**
+  - **Edit Booking (bookings without a complete custom space set):**
     - spaces are read-only, and a time-slot pick never changes them;
     - every save, including the override retry, sends the booking's own primary space and location
       (`lockedEditFields`);
@@ -225,6 +226,46 @@
 - **Source references:** `src/lib/bookings/bookingSpaces.ts`, `src/lib/bookings/spaceScheduleGrid.ts`
   (`columnKeysFor`, `mergeConflictsById`), `src/lib/calendar/dayGrid.ts`, `src/lib/calendar/dayGridSlots.ts`,
   `src/lib/bookings/bookingSync.ts`, `src/app/bookings/edit-booking.tsx`, `src/components/ui/ChangeLocationSheet.tsx`.
+
+## Multi-room creation and editing (spec 006, WS2 Phase 2)
+
+- **Manual Booking (custom package):** the space picker is multi-select chips (`SpaceChips`).
+  - Up to 20, in tap order; the first is tagged **Main**.
+  - The picks are summarised in order.
+  - Spaces a successful refresh no longer offers are flagged and block submitting. A failed refresh changes nothing.
+  - A location change resets the picks, with a notice.
+  - The blocked-period warning checks every space.
+- **Requests:** one space keeps the earlier request; several add `room_ids`. The tested builder is
+  `customBookingRequest`.
+- **Checkout key:** includes the ordered spaces.
+- **Override approvals:** bound to the exact request.
+- **Outcomes:**
+  - Only a 201 starts the card charge or WS5 recording.
+  - An existing booking (200) or `ALREADY_BOOKED` names it and takes no payment.
+  - Unknown outcomes show "Booking status unknown", keep the form, and arm a session warning that must be
+    acknowledged before the next create.
+- **Edit Booking (custom booking with a complete space set from its fresh detail):** chips with the held spaces,
+  in order.
+  - Switched-off held spaces may stay. New switched-off ones can't be picked.
+  - Add, remove, replace, change the main space or reduce to one; unrelated edits keep every space.
+  - A multi-space booking can't change location (Q1). A moved single-space booking keeps one space.
+  - **Approvals:** bound to the current form, booking and session.
+  - **Unknown saves:** "Changes not confirmed" (keep editing, or Reload booking); a warning to acknowledge before
+    saving again.
+- **Rules:** BR-BOOKING-021. **Known limitations:** KL-BOOK-020 to KL-BOOK-026.
+- **Source references:**
+  - `src/lib/bookings/spaceSelection.ts`, `bookingOutcome.ts`, `bookingAttemptGuard.ts`, `attemptPrompt.ts`,
+    `customBooking.ts`;
+  - `src/components/bookings/SpaceChips.tsx`, `CustomPackageFields.tsx`;
+  - `src/services/bookingsService.ts` (`createBookingWithOutcome`, `createdBookingFrom`, `updateBooking`
+    `roomIds`/`onReply`);
+  - `src/app/bookings/manual-booking.tsx`, `edit-booking.tsx`.
+- **Space confirmation:**
+  - A new multi-space booking starts a payment only when the server's reply holds exactly the chosen spaces.
+    Otherwise: "Booking saved — check its spaces", with no payment.
+  - An edit that replaces the set is checked the same way: "Changes saved — check the spaces".
+- **Release prerequisite:** Backend `2bbd0fa` or later must be live before this build or OTA.
+- **Verification:** test-backed helpers. Device and integration checks are pending (specs/006 quickstart).
 
 ## Booking payments: Receipt Number and recording outcomes (spec 005)
 

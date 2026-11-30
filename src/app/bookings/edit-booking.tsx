@@ -70,6 +70,33 @@ import {
   MULTI_ROOM_LOCATION_MESSAGE,
   MULTI_ROOM_SPACES_NOTICE,
 } from "../../lib/bookings/bookingSpaces";
+import {
+  editSpaceFields,
+  flagSelection,
+  MAX_SPACES,
+  selectionBlocker,
+  SPACE_MESSAGES,
+  toggleSpace,
+  verifyAssignedSpaces,
+} from "../../lib/bookings/spaceSelection";
+import {
+  classifyUpdateFailure,
+  classifyUpdateReply,
+  STALE_APPROVAL_NOTICE,
+  UNKNOWN_UPDATE_NOTICE,
+  UNRESOLVED_UPDATE_PROMPT,
+  updatedSpacesUnconfirmedNotice,
+  type UpdateOutcome,
+} from "../../lib/bookings/bookingOutcome";
+import {
+  fingerprintHash,
+  runBookingAttempt,
+  unresolvedAttemptsFor,
+  updateAttemptKey,
+} from "../../lib/bookings/bookingAttemptGuard";
+import { confirmUnresolvedAttempt } from "../../lib/bookings/attemptPrompt";
+import { SpaceChips } from "../../components/bookings/SpaceChips";
+import { bookingUpdateBody } from "../../lib/bookings/bookingUpdateBody";
 import { toKey } from "../../lib/date/calendar";
 import { venueToday } from "../../lib/date/venueTime";
 import {
@@ -435,6 +462,23 @@ const EditBookingScreen = () => {
   const [locationId, setLocationId] = useState<number | null>(null);
   const [packageId, setPackageId] = useState<number | null>(null);
   const [roomId, setRoomId] = useState<number | null>(null);
+  // A custom booking's spaces in order (spec 006). `loadedRoomIds` is the set the fresh detail
+  // proved complete; while it is null the spaces are not editable (Phase 1 read-only path).
+  const [roomIds, setRoomIds] = useState<number[]>([]);
+  const [loadedRoomIds, setLoadedRoomIds] = useState<number[] | null>(null);
+  const [roomsStatus, setRoomsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [spaceResetNotice, setSpaceResetNotice] = useState<string | null>(null);
+  // Synchronous: one save at a time, whatever the button's state (F2).
+  const saveLockRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // "Reload booking" after an unconfirmed save re-reads the server's copy (staff's choice).
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -510,6 +554,12 @@ const EditBookingScreen = () => {
         setLocationId(d.locationId);
         setPackageId(d.packageId);
         setRoomId(d.roomId);
+        // Spaces become editable only from this fresh detail, and only when it proves the full
+        // set (custom booking + complete time slots) — never from a cache (spec 006 F4).
+        const editable = d.isCustomPackage && d.spacesComplete && d.roomIds.length > 0;
+        setLoadedRoomIds(editable ? d.roomIds : null);
+        setRoomIds(editable ? d.roomIds : []);
+        setSpaceResetNotice(null);
         setFullName(d.customerName ?? "");
         setEmail(d.customerEmail ?? "");
         setPhone(d.customerPhone ?? "");
@@ -539,7 +589,7 @@ const EditBookingScreen = () => {
     return () => {
       active = false;
     };
-  }, [bookingId]);
+  }, [bookingId, reloadNonce]);
 
   // Selectable packages/spaces for the CURRENT location (re-fetches when the
   // location is changed).
@@ -552,9 +602,14 @@ const EditBookingScreen = () => {
     fetchPackages(token, locId)
       .then((p) => alive && setPackages(p))
       .catch(() => {});
+    setRoomsStatus("loading");
     fetchRooms(token, locId)
-      .then((r) => alive && setRooms(r))
-      .catch(() => {});
+      .then((r) => {
+        if (!alive) return;
+        setRooms(r);
+        setRoomsStatus("ready");
+      })
+      .catch(() => alive && setRoomsStatus("error"));
     return () => {
       alive = false;
     };
@@ -692,6 +747,36 @@ const EditBookingScreen = () => {
   // A booking holding several spaces (made on Web Admin) keeps them all: its spaces and location
   // are read-only here, and every save sends its own primary space (Phase 1, spec 003 FR-018/019).
   const multiSpace = detail != null && isMultiSpace(detail);
+  // Spec 006: a custom booking with a complete, freshly loaded space set edits its spaces as chips.
+  const spaceEditable = detail != null && loadedRoomIds !== null;
+  const locationMoved = detail != null && locationId !== detail.locationId;
+  // spaces the booking holds at its own location (the Backend keeps these even if switched off)
+  const heldRoomIds = spaceEditable && !locationMoved ? (loadedRoomIds ?? []) : [];
+  const spaceFlags = flagSelection(
+    roomIds,
+    roomsStatus === "ready" ? { status: "ready", rooms } : { status: roomsStatus },
+    heldRoomIds,
+  );
+  const spaceNames: Record<number, string> = {};
+  detail?.roomIds.forEach((id, i) => {
+    const name = detail.roomNames[i];
+    if (name) spaceNames[id] = name;
+  });
+  const toggleRoom = (id: number, switchedOff: boolean) => {
+    setSpaceResetNotice(null);
+    const { selection, refused } = toggleSpace(roomIds, id, {
+      switchedOff,
+      assigned: heldRoomIds,
+      // a booking moved to another location keeps one space (multi-room moves: Q1)
+      max: locationMoved ? 1 : MAX_SPACES,
+    });
+    if (refused === "max") {
+      Alert.alert("Space Assignment", locationMoved ? MULTI_ROOM_LOCATION_MESSAGE : SPACE_MESSAGES.max);
+    } else if (refused === "switchedOff") {
+      Alert.alert("Space Assignment", SPACE_MESSAGES.switchedOff);
+    }
+    setRoomIds(selection);
+  };
 
   const roomOptions: Option[] = useMemo(() => {
     const opts = rooms.map((r) => ({ label: r.name, value: r.id }));
@@ -725,9 +810,19 @@ const EditBookingScreen = () => {
     if (detail && locationChangeBlocked(detail)) return;
     const next = Number(v);
     if (next === locationId) return;
+    // moving a booking that holds several spaces stays unsupported (spec 006 Q1)
+    if (spaceEditable && roomIds.length > 1) {
+      Alert.alert("Location", MULTI_ROOM_LOCATION_MESSAGE);
+      return;
+    }
     setLocationId(next);
     setPackageId(null);
     setRoomId(null);
+    if (spaceEditable) {
+      // spaces belong to a location: a deliberate reset, and staff are told (F1)
+      if (roomIds.length > 0) setSpaceResetNotice(SPACE_MESSAGES.reset);
+      setRoomIds([]);
+    }
     setDate("");
     setTime("");
   };
@@ -1022,59 +1117,181 @@ const EditBookingScreen = () => {
     [packageDetail, summaryParticipants],
   );
 
-  // The refused save, kept so an approved retry sends exactly it, with the reason already given.
+  // The refused save, kept so an approved retry sends it — but only while the form still says
+  // exactly that, for the same booking and session (spec 006 F3 / R4).
   const [overlapGate, setOverlapGate] = useState<{
     conflicts: string[];
     input: BookingUpdateInput;
+    fingerprint: string;
+    bookingId: number;
+    owner: string;
   } | null>(null);
 
+  /** What a save would change, as a short hash: its fields plus the spaces chosen, in order. */
+  const saveFingerprint = (formInput: BookingUpdateInput): string => {
+    const { overlapOverrideToken: _token, changeReason: _reason, ...fields } = formInput;
+    return fingerprintHash(JSON.stringify([fields, spaceEditable ? roomIds : null]));
+  };
+
+  /**
+   * The save's space and location fields. A custom booking with complete spaces sends its chosen
+   * set (spec 006 F4); everything else keeps Phase 1's rule — a multi-room booking always goes out
+   * with its own primary and location.
+   */
+  const withSpaceFields = (formInput: BookingUpdateInput): BookingUpdateInput => {
+    if (!detail) return formInput;
+    if (!spaceEditable || loadedRoomIds === null) return lockedEditFields(detail, formInput);
+    const fields = editSpaceFields(locationMoved ? [] : loadedRoomIds, roomIds);
+    const multiple = loadedRoomIds.length > 1 || roomIds.length > 1;
+    return {
+      ...formInput,
+      roomId: fields.roomId,
+      ...(fields.roomIds ? { roomIds: fields.roomIds } : {}),
+      // a booking holding several spaces never moves location here (Q1)
+      ...(multiple ? { locationId: detail.locationId } : {}),
+    };
+  };
+
   const submitUpdate = async (formInput: BookingUpdateInput) => {
-    if (!detail) return;
-    // Every save — first try and the manager-override retry alike — passes here, so a multi-room
-    // booking always goes out with its own primary space and location, whatever the form holds:
-    // the server keeps the other spaces only while the primary is unchanged.
-    const input = lockedEditFields(detail, formInput);
+    if (!detail || saveLockRef.current) return;
     const token = getToken();
     if (!token) {
       Alert.alert("Not authenticated", "Please sign in again.");
       return;
     }
-    setSaving(true);
+    let input: BookingUpdateInput;
     try {
-      const followUp = await updateBooking(token, detail.id, input);
-      markBookingsStale();
-      const followUpNotice =
-        status === "completed" && followUp ? describeFollowUp(followUp) : null;
-      if (followUpNotice) {
-        Alert.alert(`Booking updated successfully! ${followUpNotice}`);
+      input = withSpaceFields(formInput);
+      // the same check the service makes, made here so an invalid space set is refused before
+      // anything is sent — never reported as an unconfirmed save (spec 006 V3)
+      bookingUpdateBody(input);
+    } catch {
+      // never an empty space set: the server would delete every slot
+      Alert.alert("Space Assignment", SPACE_MESSAGES.required);
+      return;
+    }
+    const bookingId = detail.id;
+    const attemptKey = updateAttemptKey(bookingId);
+    const fingerprint = saveFingerprint(formInput);
+
+    saveLockRef.current = true;
+    try {
+      // An earlier save of this booking that couldn't be confirmed must be acknowledged first.
+      const unresolved = unresolvedAttemptsFor(token, attemptKey);
+      if (unresolved.length > 0 && !(await confirmUnresolvedAttempt(UNRESOLVED_UPDATE_PROMPT))) return;
+
+      setSaving(true);
+      const run = await runBookingAttempt({
+        owner: token,
+        key: attemptKey,
+        fingerprint,
+        checkoutKey: null,
+        acknowledged: unresolved.length > 0,
+        summary: detail.referenceNumber ?? `#${bookingId}`,
+        perform: async (): Promise<{
+          outcome: UpdateOutcome;
+          followUp?: Awaited<ReturnType<typeof updateBooking>>;
+          body?: unknown;
+          error?: unknown;
+        }> => {
+          const seen: { reply: { status: number | null; body: unknown } | null } = { reply: null };
+          try {
+            const followUp = await updateBooking(token, bookingId, input, (r) => {
+              seen.reply = r;
+            });
+            const outcome: UpdateOutcome = seen.reply
+              ? classifyUpdateReply(seen.reply, bookingId)
+              : { kind: "unknown" };
+            return { outcome, followUp, body: seen.reply?.body };
+          } catch (error) {
+            const failure =
+              error instanceof ApiError
+                ? { status: error.status, body: error.status === 0 ? undefined : error.body }
+                : null;
+            return { outcome: classifyUpdateFailure(failure), error };
+          }
+        },
+        resolutionOf: ({ outcome }) =>
+          outcome.kind === "updated" ? "confirmed" : outcome.kind === "unknown" ? "unknown" : "other",
+        isOwnerCurrent: () => getToken() === token,
+      });
+
+      if (run.kind === "stale") return; // signed out or switched account meanwhile
+      if (run.kind === "blocked") {
+        Alert.alert("Save in progress", "This booking is already being saved. Wait for it to finish.");
+        return;
       }
-      router.back();
-    } catch (e) {
+      if (run.kind === "needsAcknowledgement") {
+        Alert.alert(UNRESOLVED_UPDATE_PROMPT.title, UNRESOLVED_UPDATE_PROMPT.message);
+        return;
+      }
+
+      const { outcome, followUp, error, body } = run.result;
+      if (outcome.kind === "updated") {
+        markBookingsStale();
+        // A replacement space set is confirmed only by the reply's own space set (spec 006 V1):
+        // the booking saved, but staff check its spaces before anything else.
+        if (input.roomIds) {
+          const check = verifyAssignedSpaces((body as { data?: unknown } | null)?.data, input.roomIds);
+          if (check.kind !== "confirmed") {
+            const notice = updatedSpacesUnconfirmedNotice(
+              check.kind === "contradicted" ? check.heldNames : null,
+            );
+            Alert.alert(notice.title, notice.message, [
+              { text: "Done", style: "cancel", onPress: () => router.back() },
+              { text: "Reload booking", onPress: () => setReloadNonce((n) => n + 1) },
+            ]);
+            return;
+          }
+        }
+        const followUpNotice =
+          status === "completed" && followUp ? describeFollowUp(followUp) : null;
+        if (followUpNotice) {
+          Alert.alert(`Booking updated successfully! ${followUpNotice}`);
+        }
+        router.back();
+        return;
+      }
+      if (outcome.kind === "unknown") {
+        // It may have been saved. Keep every change on screen; reloading is staff's choice.
+        markBookingsStale();
+        Alert.alert(UNKNOWN_UPDATE_NOTICE.title, UNKNOWN_UPDATE_NOTICE.message, [
+          { text: "Keep editing", style: "cancel" },
+          { text: "Reload booking", onPress: () => setReloadNonce((n) => n + 1) },
+        ]);
+        return;
+      }
       // the move runs into something the page could not see — ask for the manager's PIN rather
       // than leave staff with an error they cannot act on
       const conflicts =
-        e instanceof ApiError ? overlapGateConflicts(e.status, e.body) : null;
+        outcome.kind === "approvable" && error instanceof ApiError
+          ? overlapGateConflicts(error.status, error.body)
+          : null;
       if (conflicts) {
         setOverlapGate({
           // never an empty list: the dialog would offer a Continue that saves nothing
           conflicts: conflicts.length > 0 ? conflicts : [NO_FREE_SPACE_CONFLICT],
           input: {
-            ...input,
+            ...formInput,
             // one approval, one save — the server spends the token, so never resend it
             overlapOverrideToken: undefined,
             changeReason:
-              input.changeReason ??
-              (e instanceof ApiError ? e.changeReason : undefined),
+              formInput.changeReason ??
+              (error instanceof ApiError ? error.changeReason : undefined),
           },
+          fingerprint,
+          bookingId,
+          owner: token,
         });
         return;
       }
       Alert.alert(
         "Save failed",
-        e instanceof Error ? e.message : "Could not update the booking.",
+        error instanceof Error ? error.message : "Could not update the booking.",
       );
     } finally {
-      setSaving(false);
+      saveLockRef.current = false;
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -1090,15 +1307,31 @@ const EditBookingScreen = () => {
       );
       return;
     }
+    // A custom booking's spaces: never an empty set, never one an authoritative list says is
+    // gone or switched off (spec 006 F1).
+    if (spaceEditable) {
+      const spaceProblem = selectionBlocker(roomIds, spaceFlags);
+      if (spaceProblem) {
+        Alert.alert("Space Assignment", spaceProblem);
+        return;
+      }
+    }
     // Clamp once more at save: the field may never have blurred, and this is
     // the value that gets priced and persisted.
     const participantCount = clampParticipants(participants, packageDetail);
     if (String(participantCount) !== participants) {
       setParticipants(String(participantCount));
     }
+    const input = buildSaveInput(participantCount);
+    if (input) await submitUpdate(input);
+  };
+
+  /** The save this form would send now (also what a manager's approval is checked against). */
+  const buildSaveInput = (participantCount: number): BookingUpdateInput | null => {
+    if (!detail) return null;
     const isPackageChanged = packageId !== detail.packageId;
 
-    await submitUpdate({
+    return {
       locationId,
       packageId,
       roomId,
@@ -1139,7 +1372,7 @@ const EditBookingScreen = () => {
       ...(priceQuote.quote?.appliedDiscounts && {
         appliedDiscounts: priceQuote.quote.appliedDiscounts,
       }),
-    });
+    };
   };
 
   return (
@@ -1386,7 +1619,33 @@ const EditBookingScreen = () => {
 
             {/* Space Assignment */}
             <SectionHeader icon={CalendarIcon} title="Space Assignment" />
-            {multiSpace ? (
+            {spaceEditable ? (
+              // A custom booking with its complete space set: chips, in order (spec 006).
+              <View>
+                <Text className="mb-2 text-[11px] text-gray-500 dark:text-gray-400">
+                  Pick one or more spaces. Each one is held for the same start time and length.
+                </Text>
+                {!!spaceResetNotice && (
+                  <Text className="mb-2 text-[11px] text-amber-700 dark:text-amber-400">
+                    {spaceResetNotice}
+                  </Text>
+                )}
+                {roomsStatus === "error" && (
+                  <Text className="mb-2 text-[11px] text-amber-700 dark:text-amber-400">
+                    {"This location's spaces couldn't be loaded. The booking's own spaces are shown."}
+                  </Text>
+                )}
+                <SpaceChips
+                  rooms={rooms}
+                  selected={roomIds}
+                  assigned={heldRoomIds}
+                  knownNames={spaceNames}
+                  flags={spaceFlags}
+                  onToggle={toggleRoom}
+                  disabled={saving}
+                />
+              </View>
+            ) : multiSpace ? (
               <View>
                 <Text className="text-sm text-gray-900 dark:text-white">
                   {detail?.roomName}
@@ -1784,9 +2043,13 @@ const EditBookingScreen = () => {
               packageName={packageDetail?.name ?? null}
               packagePrice={packageDetail?.price ?? null}
               spaceName={
-                multiSpace
-                  ? (detail?.roomName ?? null)
-                  : (rooms.find((r) => r.id === roomId)?.name ?? null)
+                spaceEditable
+                  ? roomIds
+                      .map((id) => rooms.find((r) => r.id === id)?.name ?? spaceNames[id] ?? `Space #${id}`)
+                      .join(", ") || null
+                  : multiSpace
+                    ? (detail?.roomName ?? null)
+                    : (rooms.find((r) => r.id === roomId)?.name ?? null)
               }
               customerName={fullName}
               customerEmail={email}
@@ -1922,8 +2185,21 @@ const EditBookingScreen = () => {
         onApproved={(token) => {
           const gate = overlapGate;
           setOverlapGate(null);
-          // the gate is satisfied: send the same save again, reason and all, with the approval
-          if (gate) void submitUpdate({ ...gate.input, overlapOverrideToken: token });
+          if (!gate) return;
+          // The approval is for the save the conflict was found for: same booking, same session,
+          // and the form still saying exactly that. Otherwise it is never sent (F3, R4).
+          const current = buildSaveInput(clampParticipants(participants, packageDetail));
+          if (
+            getToken() !== gate.owner ||
+            detail?.id !== gate.bookingId ||
+            !current ||
+            saveFingerprint(current) !== gate.fingerprint
+          ) {
+            Alert.alert(STALE_APPROVAL_NOTICE.title, STALE_APPROVAL_NOTICE.message);
+            return;
+          }
+          // send the same save again, reason and all, with the approval
+          void submitUpdate({ ...gate.input, overlapOverrideToken: token });
         }}
       />
     </View>

@@ -32,7 +32,8 @@ import {
   type CustomTermsInput,
   type OneTimeAddOnInput,
 } from "../../lib/bookings/customBooking";
-import { sortRoomsNumerically } from "../../lib/rooms";
+import type { SpaceFlag } from "../../lib/bookings/spaceSelection";
+import { SpaceChips } from "./SpaceChips";
 
 const PRIMARY = "#0644C7";
 
@@ -404,14 +405,18 @@ export function CustomPackageTermsFields({
 }
 
 // ---------------------------------------------------------------------------
-// Space selection: every available space at the location, or a new one.
+// Space selection: one or more of the available spaces at the location, or a new
+// one (spec 006: a custom package can hold several spaces, each for the same
+// start time and length; the first chosen is the main space).
 
 export function CustomSpacePicker({
   locationId,
   rooms,
   status,
-  selectedRoomId,
-  onSelect,
+  selectedRoomIds,
+  flags,
+  onToggle,
+  resetNotice,
   onRetry,
   newSpaceName,
   onNewSpaceName,
@@ -422,8 +427,11 @@ export function CustomSpacePicker({
   locationId: number | null;
   rooms: { id: number; name: string }[];
   status: CustomLoadStatus;
-  selectedRoomId: number | null;
-  onSelect: (id: number | null) => void;
+  selectedRoomIds: number[];
+  flags: SpaceFlag[];
+  onToggle: (id: number) => void;
+  /** Shown after a deliberate reset (location change) cleared a selection. */
+  resetNotice?: string | null;
   onRetry: () => void;
   newSpaceName: string;
   onNewSpaceName: (v: string) => void;
@@ -433,9 +441,13 @@ export function CustomSpacePicker({
 }) {
   return (
     <View className="mt-4 border-t border-gray-100 pt-4 dark:border-neutral-800">
-      <Text className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-700 dark:text-gray-300">
+      <Text className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-700 dark:text-gray-300">
         Space Selection *
       </Text>
+      <Text className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+        Pick one or more spaces. Each one is held for the same start time and length.
+      </Text>
+      {!!resetNotice && <Hint>{resetNotice}</Hint>}
       {!locationId ? (
         <Hint tone="warn">{CUSTOM_PACKAGE_MESSAGES.locationRequired}</Hint>
       ) : status === "error" ? (
@@ -449,29 +461,13 @@ export function CustomSpacePicker({
             </View>
           )}
           {status === "ready" && rooms.length === 0 && <Hint>{CUSTOM_PACKAGE_MESSAGES.noSpaces}</Hint>}
-          <View className="flex-row flex-wrap gap-1.5">
-            {sortRoomsNumerically(rooms).map((room) => {
-              const active = selectedRoomId === room.id;
-              return (
-                <Pressable
-                  key={`${room.id}-${active}`}
-                  // Tapping the chosen space again clears it, as on the web.
-                  onPress={() => onSelect(active ? null : room.id)}
-                  className={`rounded-lg border px-3 py-2 active:opacity-80 ${
-                    active
-                      ? "border-[#0644C7] bg-[#0644C7]"
-                      : "border-gray-200 bg-white dark:border-neutral-700 dark:bg-neutral-900"
-                  }`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                >
-                  <Text className={`text-sm ${active ? "font-semibold text-white" : "text-gray-800 dark:text-gray-200"}`}>
-                    {room.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          {/* Tapping a chosen space again removes it, as on the web. */}
+          <SpaceChips
+            rooms={rooms}
+            selected={selectedRoomIds}
+            flags={flags}
+            onToggle={(id) => onToggle(id)}
+          />
           <View className="mt-2 flex-row items-center gap-2">
             <TextInput
               value={newSpaceName}
