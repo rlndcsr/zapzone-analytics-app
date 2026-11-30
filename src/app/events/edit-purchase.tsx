@@ -76,6 +76,11 @@ import type {
   AppliedDiscount,
   AppliedFee,
 } from "../../services/pricingService";
+import {
+  appliedFeesFromDrafts,
+  feeDraftsFromSaved,
+  type FeeDraft,
+} from "../../lib/pricing/appliedFeeIdentity";
 
 const PRIMARY = "#0644C7";
 type IconName = ComponentProps<typeof Feather>["name"];
@@ -185,11 +190,6 @@ type EditableAddOn = {
 };
 
 /** Editable fee line — amounts stay strings while typing (web `type=number`). */
-type FeeDraft = {
-  fee_name: string;
-  fee_amount: string;
-  fee_application_type: "additive" | "inclusive";
-};
 
 type DiscountDraft = {
   discount_name: string;
@@ -439,13 +439,8 @@ const EditEventPurchaseScreen = () => {
           if (a.quantity > 0) initialAddOns[a.id] = a.quantity;
         });
         setSelectedAddOns(initialAddOns);
-        setAppliedFees(
-          purchase.appliedFees.map((f) => ({
-            fee_name: f.fee_name,
-            fee_amount: String(f.fee_amount),
-            fee_application_type: f.fee_application_type,
-          })),
-        );
+        // each draft keeps its stored fee_support_id; the edit handlers copy rows with a spread
+        setAppliedFees(feeDraftsFromSaved(purchase.appliedFees));
         setAppliedDiscounts(purchase.appliedDiscounts.map(toDraft));
         setDiscountAmount(String(purchase.discountAmount));
         setLoading(false);
@@ -775,11 +770,8 @@ const EditEventPurchaseScreen = () => {
       })
       .filter((x): x is EventPurchaseAddonInput => x !== null);
 
-    const fees: AppliedFee[] = appliedFees.map((f) => ({
-      fee_name: f.fee_name,
-      fee_amount: num(f.fee_amount),
-      fee_application_type: f.fee_application_type,
-    }));
+    // same rows as before, plus each kept fee_support_id (WS4 Phase 2)
+    const fees: AppliedFee[] = appliedFeesFromDrafts(appliedFees, num);
     const discounts: AppliedDiscount[] = appliedDiscounts.map((d) => ({
       discount_name: d.discount_name,
       discount_amount: num(d.discount_amount),

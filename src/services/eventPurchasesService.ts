@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from "../lib/api";
 import { cardLabelFromPayments, type CardBearingPayment } from "../lib/payments/cardLabel";
+import { feeSupportIdOf } from "../lib/pricing/appliedFeeIdentity";
 import { checkoutTokenBody, rememberCheckoutToken } from "../lib/payments/checkoutTokens";
 import {
   followUpOf,
@@ -681,6 +682,8 @@ type RawEventEditPurchase = Omit<
         fee_name?: string | null;
         fee_amount?: number | string | null;
         fee_application_type?: "additive" | "inclusive" | null;
+        /** The stored fee support id; validated by feeSupportIdOf before use. */
+        fee_support_id?: unknown;
       }[]
     | null;
   applied_discounts?:
@@ -744,6 +747,8 @@ function mapEditRecord(raw: RawEventEditPurchase): EventPurchaseEditRecord {
       fee_name: f.fee_name?.trim() || "",
       fee_amount: Number(f.fee_amount ?? 0),
       fee_application_type: f.fee_application_type ?? "additive",
+      // kept so an edit doesn't erase which fee support this was (WS4 Phase 2)
+      fee_support_id: feeSupportIdOf(f.fee_support_id),
     })),
     appliedDiscounts: (raw.applied_discounts ?? []).map(mapSavedDiscount),
     event: raw.event?.id

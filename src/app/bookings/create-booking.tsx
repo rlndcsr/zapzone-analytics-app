@@ -152,6 +152,7 @@ import {
   type FeeBreakdown,
   type SpecialPricingBreakdown,
 } from "../../services/pricingService";
+import { feeRowKey } from "../../lib/pricing/appliedFeeIdentity";
 import { useSpecialDeals } from "../../lib/hooks/useSpecialDeals";
 import {
   hhmm,
@@ -3773,9 +3774,9 @@ const CreateBookingScreen = () => {
 
                   {!!feeBreakdown?.fees.length && (
                     <View className="mt-2 border-t border-gray-200 pt-2 dark:border-neutral-700">
-                      {feeBreakdown.fees.map((f) => (
+                      {feeBreakdown.fees.map((f, i) => (
                         <View
-                          key={f.fee_support_id}
+                          key={feeRowKey(f, i)}
                           className="mb-1 flex-row items-center justify-between"
                         >
                           <Text
@@ -4146,9 +4147,9 @@ const CreateBookingScreen = () => {
                   )}
 
                   {!!feeBreakdown?.fees.length &&
-                    feeBreakdown.fees.map((f) => (
+                    feeBreakdown.fees.map((f, i) => (
                       <View
-                        key={f.fee_support_id}
+                        key={feeRowKey(f, i)}
                         className="mt-1 flex-row items-center justify-between"
                       >
                         <Text

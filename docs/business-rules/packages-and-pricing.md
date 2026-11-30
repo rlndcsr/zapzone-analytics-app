@@ -363,9 +363,34 @@
 - **Evidence:** Backend `2bbd0fa` (`FeeSupportController::store`/`update`, `FeeSupport::chargeType()`,
   `2026_11_27_000002_add_charge_type_to_fee_supports_table`). Web `47b70b1` `FeeSupports.tsx`. Mobile
   `src/lib/pricing/feeChargeType.ts`, `create-fee-support.tsx`.
-- **Exceptions:** Mobile checkout payloads don't yet carry `fee_support_id` (WS4 Phase 2).
+- **Exceptions:** None. Since WS4 Phase 2, Mobile checkout payloads carry `fee_support_id` (BR-FEE-004).
 - **Verification:** Test-backed (`feeChargeType.test.ts`) for the mapping and payload decision. Screens are
   Source-verified, and device verification is pending.
+- **Open questions:** None.
+
+### BR-FEE-004 — Applied-fee identification (`fee_support_id`)
+- **Rule:** Every applied fee row carries the id of the fee support it came from, so reports can classify it.
+  - Classification (Backend `AccountingReportService::isTaxCharge`) uses, in order: the row's `charge_type`, its
+    `fee_support_id` (soft-deleted fee supports still resolve), a unique-name match, then a tax-like name.
+  - **Create** (bookings, attraction purchases, event purchases) sends `fee_support_id`: the row's own id from the
+    for-entity breakdown, else `null` (Web parity; `nullable` verified).
+  - **Edit Booking** sends the reprice `persist_fees` id when valid.
+  - **Purchase edits** keep each stored row's id through rename, amount and type edits. Removing a row drops it;
+    manual rows and historical rows without an id carry none.
+  - A valid id is a positive safe-integer JSON number; anything else is no id. Ids are never inferred, looked up or
+    coerced.
+  - Custom-package bookings send `null`. Ticket orders and server-repriced booking updates are built by the server.
+- **Workflow:** Create Booking, Manual Booking (packages), attraction and event purchase create, Edit Booking,
+  attraction and event purchase edit.
+- **Enforcement layer:** Backend validation (`sometimes|nullable|integer`, no existence or tenant check:
+  KL-PRICE-012); Mobile client logic (`src/lib/pricing/appliedFeeIdentity.ts`).
+- **Evidence:** Backend `2bbd0fa` (`BookingController` L625/L2377, `AttractionPurchaseController` L285/L1028,
+  `EventPurchaseController` L165/L836). Web `47b70b1` `utils/fees.ts` `buildAppliedFees`. Mobile `pricingService.ts`,
+  `bookingsService.ts`, `attractionPurchasesService.ts`, `eventPurchasesService.ts`, the two `edit-purchase.tsx`
+  screens.
+- **Exceptions:** Display list keys use `feeRowKey` (presentation only).
+- **Verification:** Test-backed (`appliedFeeIdentity.test.ts`). Report placement (spec 004 SC-006) and device checks
+  are pending.
 - **Open questions:** None.
 
 ### BR-FEE-002 — A missing fee total is not $0

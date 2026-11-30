@@ -286,19 +286,20 @@
     load sends none.
   - No sorting, filter or duplicate action exists on Mobile's fee screens or on Web. Logic and tests are in
     `src/lib/pricing/feeChargeType.ts`.
-  - **Phase 2 (open):** Mobile checkout `applied_fees` still omit `fee_support_id`, so reports classify those fees
-    by unique fee name.
+  - **Phase 2 (implemented, spec 004):** Mobile checkout and edit `applied_fees` now carry each fee's
+    `fee_support_id` (BR-FEE-004). The integration check of report placement (SC-006) and the device checks are
+    pending.
 - **Roles:** All staff roles (routes under `staff`, `routes/api.php` L506–509). Server `update` has no record-ownership check (KL-PRICE-011).
 - **Location scoping:** List keeps company-wide fees plus the active location's.
 - **Main workflows & operations:** `GET /api/fee-supports?per_page=100` (one page, sorted newest first client-side), toggle, delete, `GET /api/fee-supports/{id}`, `POST` / `PUT`.
 - **Data sources:** `useFeeSupports`; `src/services/feeSupportService.ts`.
-- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-FEE-003, BR-PRICE-006.
+- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-FEE-003, BR-FEE-004, BR-PRICE-006.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/fee-supports/FeeSupports.tsx` — **Partial**: web sends `company_id` (falls back to `1` when the user has none); mobile never sends it (KL-PRICE-003).
 - **Shared components & utilities:** `FeeSupportFiltersSheet`, `FeeSupportDetailSheet`, `FeeSupportTable`, `ViewToggle`.
 - **Loading / empty / error / refresh:** As Special Pricing.
 - **Platform-specific behaviour:** No `KeyboardAvoidingView` on the create screen (KL-PRICE-005).
 - **Tests:** `feeChargeType.test.ts` (charge type display mapping, choices, and the create and edit payload decision); `combineFreshPricing.test.ts` covers how a fee total is combined. Screen wiring is Source-verified only; device verification of the charge type is pending.
-- **Known limitations:** KL-PRICE-003, KL-PRICE-004, KL-PRICE-005, KL-PRICE-011 (security).
+- **Known limitations:** KL-PRICE-003, KL-PRICE-004, KL-PRICE-005, KL-PRICE-011 (security), KL-PRICE-012 (Backend accepts any integer `fee_support_id`), KL-PRICE-013 (edit form savable after a failed load).
 - **Source references:** `fee-support.tsx`; `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`); `zapzone-backend@ae877e2:app/Http/Controllers/Api/FeeSupportController.php` (`store`, `update`, `getForEntity`).
 
 ---

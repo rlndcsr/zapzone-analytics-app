@@ -141,6 +141,7 @@ import {
   type FeeBreakdown,
   type SpecialPricingBreakdown,
 } from "../../services/pricingService";
+import { feeRowKey } from "../../lib/pricing/appliedFeeIdentity";
 import { useSpecialDeals } from "../../lib/hooks/useSpecialDeals";
 import {
   hhmm,
@@ -2861,9 +2862,9 @@ const ManualBookingScreen = () => {
                     );
                   })}
                   {!!feeBreakdown?.fees.length &&
-                    feeBreakdown.fees.map((f) => (
+                    feeBreakdown.fees.map((f, i) => (
                       <View
-                        key={f.fee_support_id}
+                        key={feeRowKey(f, i)}
                         className="flex-row items-center justify-between"
                       >
                         <Text className="text-xs text-gray-500 dark:text-gray-400">

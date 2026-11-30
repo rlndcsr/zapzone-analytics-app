@@ -16,6 +16,10 @@ import { roomIsAvailable } from "../lib/rooms";
 import { normalizeCategory } from "../lib/venueCategories";
 import { bookingSpaceFields } from "../lib/bookings/bookingSpaces";
 import {
+  bookingFeePayload,
+  feeSupportIdOf,
+} from "../lib/pricing/appliedFeeIdentity";
+import {
   bookingDisplayName,
   customBookingCategory,
   customPackageCategoriesFrom,
@@ -2305,17 +2309,10 @@ export async function updateBooking(
   if (input.discountAmount !== undefined)
     body.discount_amount = input.discountAmount;
   if (input.appliedFees !== undefined) {
+    // the same keys as always, plus each row's server-given fee_support_id (WS4 Phase 2)
     body.applied_fees =
       input.appliedFees && input.appliedFees.length > 0
-        ? input.appliedFees.map((fee) => ({
-            fee_name: fee.feeName,
-            fee_amount: fee.feeAmount,
-            fee_application_type: fee.feeApplicationType,
-            ...(fee.feeLabel != null ? { fee_label: fee.feeLabel } : {}),
-            ...(fee.feeCalculationType != null
-              ? { fee_calculation_type: fee.feeCalculationType }
-              : {}),
-          }))
+        ? input.appliedFees.map(bookingFeePayload)
         : null;
   }
   // The discount list the reprice quote priced (its special swapped for the
@@ -2343,6 +2340,8 @@ export type BookingQuoteFee = {
   feeAmount: number;
   feeCalculationType: "fixed" | "percentage" | null;
   feeApplicationType: "additive" | "inclusive";
+  /** The fee support the server priced this row from; null when it sent none. */
+  feeSupportId: number | null;
 };
 
 /** One priced line (the package itself, an add-on, or an attraction). */
@@ -2399,6 +2398,7 @@ function toQuoteFee(raw: Record<string, unknown>): BookingQuoteFee {
       (raw.fee_calculation_type as "fixed" | "percentage" | null) ?? null,
     feeApplicationType:
       raw.fee_application_type === "inclusive" ? "inclusive" : "additive",
+    feeSupportId: feeSupportIdOf(raw.fee_support_id),
   };
 }
 

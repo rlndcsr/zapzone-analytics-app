@@ -100,6 +100,7 @@ import {
   buildAppliedFees,
   resolveFreshPricing,
 } from "../../services/pricingService";
+import { feeRowKey } from "../../lib/pricing/appliedFeeIdentity";
 import {
   attractionPurchaseQrValue,
   useQrDataUri,
@@ -1672,9 +1673,9 @@ const PurchasePageScreen = () => {
                   </Text>
                 </View>
               )}
-              {feeBreakdown?.fees.map((f) => (
+              {feeBreakdown?.fees.map((f, i) => (
                 <View
-                  key={f.fee_support_id}
+                  key={feeRowKey(f, i)}
                   className="flex-row justify-between mb-2"
                 >
                   <Text

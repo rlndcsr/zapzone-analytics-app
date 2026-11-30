@@ -194,6 +194,8 @@ KL-PRICE-003, KL-PHOTO-001, KL-ADMIN-005, KL-PLAT-002, KL-PLAT-003, KL-UI-005.
 | KL-PRICE-008 | Duplicate of **KL-ARCH-007** | — | — | — | — | — | — |
 | KL-PRICE-010 | Special-pricing writes not tenant-scoped; client chooses `company_id` | Security | `SpecialPricingController` | Cross-tenant edits | H | SV | Review |
 | KL-PRICE-011 | Fee-support update not scoped (delete/toggle partly) | Security | `FeeSupportController` | Cross-tenant | M | SV | Review |
+| KL-PRICE-012 | Backend accepts any integer `applied_fees.*.fee_support_id` | Limitation (Backend) | `sometimes\|nullable\|integer` in `BookingController`, `AttractionPurchaseController`, `EventPurchaseController` (2bbd0fa); no `exists` or company check; `AccountingReportService::isTaxCharge` classifies by that id | A wrong or foreign id would mis-classify a fee as fee or tax in reports. Mobile forwards only server-provided ids (spec 004), which doesn't fix the Backend | M | SV | Backend: validate existence and tenant |
+| KL-PRICE-013 | Fee Support edit form becomes savable after its record fails to load | Defect | `create-fee-support.tsx`: the load `.catch` alerts, then `.finally(() => setReady(true))` with default form values | A save would overwrite the fee support with defaults. Charge type is protected (WS4 Phase 1 `feeChargeTypePayload`); other fields aren't | M | SV | Block saving until the record loads |
 
 `KL-PRICE-009` was not assigned.
 

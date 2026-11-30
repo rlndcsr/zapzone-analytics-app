@@ -1,4 +1,8 @@
 import { ApiError, apiRequest } from "../lib/api";
+import {
+  appliedFeesFromBreakdown,
+  feeSupportIdOf,
+} from "../lib/pricing/appliedFeeIdentity";
 import { combineFreshPricing } from "../lib/pricing/combineFreshPricing";
 import {
   normalizeSpecialBreakdown,
@@ -19,7 +23,8 @@ export type DiscountType = "fixed" | "percentage";
 // ---- Fees ------------------------------------------------------------------
 
 export type FeeBreakdownItem = {
-  fee_support_id: number;
+  /** The fee support this row came from; null when the server sent no valid id (never 0). */
+  fee_support_id: number | null;
   fee_name: string;
   fee_label: string;
   fee_calculation_type: "fixed" | "percentage";
@@ -41,6 +46,12 @@ export type AppliedFee = {
   fee_name: string;
   fee_amount: number;
   fee_application_type: FeeApplicationType;
+  /**
+   * The fee support this fee came from, so reports can tell Customer Fees from Tax Charged.
+   * Create payloads always carry it (id or null, as Web); edits carry it only when known.
+   * See lib/pricing/appliedFeeIdentity.
+   */
+  fee_support_id?: number | null;
 };
 
 // ---- Special pricing (discounts) -------------------------------------------
@@ -118,7 +129,7 @@ function mapFeeBreakdown(raw: RawFeeBreakdown): FeeBreakdown {
     displayed_base_price: num(raw.displayed_base_price),
     total: num(raw.total),
     fees: (raw.fees ?? []).map((f) => ({
-      fee_support_id: num(f.fee_support_id),
+      fee_support_id: feeSupportIdOf(f.fee_support_id),
       fee_name: String(f.fee_name ?? ""),
       fee_label: String(f.fee_label ?? f.fee_name ?? ""),
       fee_calculation_type:
@@ -531,11 +542,8 @@ export function mapSavedDiscount(d: RawSavedDiscount): AppliedDiscount {
 
 export function buildAppliedFees(fb: FeeBreakdown | null): AppliedFee[] {
   if (!fb?.fees?.length) return [];
-  return fb.fees.map((f) => ({
-    fee_name: f.fee_name,
-    fee_amount: f.fee_amount,
-    fee_application_type: f.fee_application_type,
-  }));
+  // each row keeps its own fee_support_id (or null) — WS4 Phase 2
+  return appliedFeesFromBreakdown(fb.fees);
 }
 
 export function buildAppliedDiscounts(

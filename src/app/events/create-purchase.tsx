@@ -77,6 +77,7 @@ import {
   buildAppliedFees,
   resolveFreshPricing,
 } from "../../services/pricingService";
+import { feeRowKey } from "../../lib/pricing/appliedFeeIdentity";
 import { getActiveLocationId } from "../../lib/location/activeLocationStore";
 import { getCurrentUser, getToken } from "../../lib/session";
 import {
@@ -1653,9 +1654,9 @@ const CreateEventPurchaseScreen = () => {
                     </Text>
                   </View>
                 )}
-                {feeBreakdown?.fees.map((f) => (
+                {feeBreakdown?.fees.map((f, i) => (
                   <View
-                    key={f.fee_support_id}
+                    key={feeRowKey(f, i)}
                     className="flex-row justify-between mb-2"
                   >
                     <Text
