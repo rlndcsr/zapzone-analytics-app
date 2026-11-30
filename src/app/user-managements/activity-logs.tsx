@@ -1,7 +1,14 @@
 import { Feather } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useColorScheme } from "nativewind";
-import { type ComponentProps, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -15,9 +22,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BottomSheet } from "../../components/ui/BottomSheet";
-import { FilterPill, PillSegment } from "../../components/ui/FilterPill";
 import { SelectField, type SelectOption } from "../../components/ui/FormControls";
-import { KpiCard } from "../../components/ui/KpiCard";
+import { ViewToggle, type ViewMode } from "../../components/ui/ViewToggle";
 import { LocationWorkspaceSelector } from "../../components/ui/LocationWorkspaceSelector";
 import { Pagination } from "../../components/ui/Pagination";
 import { timeAgo as sharedTimeAgo } from "../../lib/date/timeAgo";
@@ -38,14 +44,6 @@ import {
 } from "../../services/activityLogsService";
 
 const PRIMARY = "#0644C7";
-
-const CARD_SHADOW = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 2 },
-  shadowOpacity: 0.05,
-  shadowRadius: 8,
-  elevation: 2,
-} as const;
 
 const PER_PAGE_OPTIONS = [5, 15, 25, 50];
 
@@ -528,10 +526,7 @@ const LogCard = ({
   const metadataItems = formatMetadataItems(log.metadata);
   const hasMetadata = metadataItems.length > 0;
   return (
-    <View
-      className="bg-white dark:bg-neutral-900 rounded-2xl p-4 mb-3 shadow-sm"
-      style={CARD_SHADOW}
-    >
+    <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 p-4 mb-3">
       <View className="flex-row items-start gap-3">
         {/* Severity-tinted action icon */}
         <View
@@ -720,6 +715,212 @@ const MetadataPanel = ({
   );
 };
 
+/** One figure in the summary panel (Manage Attractions' SummaryCell). */
+const SummaryCell = ({
+  icon,
+  title,
+  value,
+  hint,
+  divideLeft = false,
+  divideTop = false,
+}: {
+  icon: FeatherName;
+  title: string;
+  value: string;
+  hint: string;
+  divideLeft?: boolean;
+  divideTop?: boolean;
+}) => (
+  <View
+    className={`flex-1 p-4 ${
+      divideLeft ? "border-l border-gray-100 dark:border-neutral-800" : ""
+    } ${divideTop ? "border-t border-gray-100 dark:border-neutral-800" : ""}`}
+  >
+    <View className="flex-row items-center gap-1.5">
+      <Feather name={icon} size={13} color="#9CA3AF" />
+      <Text numberOfLines={1} className="shrink text-xs font-medium text-gray-500 dark:text-gray-400">
+        {title}
+      </Text>
+    </View>
+    <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      className="text-2xl font-semibold text-gray-900 dark:text-white mt-1.5"
+    >
+      {value}
+    </Text>
+    <Text numberOfLines={1} className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
+      {hint}
+    </Text>
+  </View>
+);
+
+const TABLE_HEADER_MIN_HEIGHT = 44;
+const TABLE_ROW_MIN_HEIGHT = 64;
+
+type LogColumn = {
+  key: string;
+  label: string;
+  width: number;
+  render: (log: ActivityLogEntry) => ReactNode;
+};
+
+/**
+ * Table layout for the activity list (Manage Attractions' table design). The
+ * grid scrolls sideways with fixed column widths; tapping a row opens the
+ * entry's details, the same content as an expanded card.
+ */
+const LogsTable = ({
+  logs,
+  showLocation,
+  onOpen,
+}: {
+  logs: ActivityLogEntry[];
+  showLocation: boolean;
+  onOpen: (log: ActivityLogEntry) => void;
+}) => {
+  const columns: LogColumn[] = [
+    {
+      key: "activity",
+      label: "Activity",
+      width: 280,
+      render: (log) => {
+        const tone = SEVERITY_ICON_TONE[determineSeverity(log.action)];
+        return (
+          <View className="flex-row items-start gap-2.5">
+            <View
+              className="w-8 h-8 rounded-lg items-center justify-center"
+              style={{ backgroundColor: tone.bg }}
+            >
+              <Feather name={actionIcon(log.action)} size={14} color={tone.tint} />
+            </View>
+            <Text numberOfLines={2} className="flex-1 text-sm text-gray-800 dark:text-gray-100">
+              {activityDescription(log)}
+            </Text>
+          </View>
+        );
+      },
+    },
+    {
+      key: "user",
+      label: "User",
+      width: 190,
+      render: (log) => (
+        <View className="items-start gap-1">
+          <Text numberOfLines={1} className="text-sm font-semibold text-gray-900 dark:text-white">
+            {log.actor.name}
+          </Text>
+          <RoleBadge role={log.actor.role} label={log.actor.roleLabel} />
+        </View>
+      ),
+    },
+    {
+      key: "type",
+      label: "Type",
+      width: 140,
+      render: (log) => (
+        <View className="flex-row flex-wrap gap-1">
+          <CategoryBadge category={log.category} />
+        </View>
+      ),
+    },
+    {
+      key: "severity",
+      label: "Severity",
+      width: 110,
+      render: (log) => (
+        <View className="flex-row">
+          <SeverityBadge severity={determineSeverity(log.action)} />
+        </View>
+      ),
+    },
+    {
+      key: "reason",
+      label: "Reason",
+      width: 200,
+      render: (log) => (
+        <Text numberOfLines={2} className="text-sm text-gray-600 dark:text-gray-300">
+          {log.reason ?? "—"}
+        </Text>
+      ),
+    },
+    ...(showLocation
+      ? [
+          {
+            key: "location",
+            label: "Location",
+            width: 170,
+            render: (log: ActivityLogEntry) => (
+              <Text numberOfLines={2} className="text-xs text-gray-600 dark:text-gray-400">
+                {log.locationName ?? "—"}
+              </Text>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: "id",
+      label: "ID",
+      width: 90,
+      render: (log) => (
+        <Text numberOfLines={1} className="text-xs font-mono text-gray-600 dark:text-gray-400">
+          {log.entityId != null ? log.entityId : "—"}
+        </Text>
+      ),
+    },
+    {
+      key: "when",
+      label: "When",
+      width: 130,
+      render: (log) => (
+        <Text numberOfLines={1} className="text-xs text-gray-500 dark:text-gray-400">
+          {timeAgo(log.createdAt)}
+        </Text>
+      ),
+    },
+  ];
+  const tableWidth = columns.reduce((sum, c) => sum + c.width, 0);
+
+  return (
+    <View className="rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden border border-gray-200 dark:border-neutral-800 mb-3">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
+        <View style={{ width: tableWidth }}>
+          <View
+            className="flex-row items-center bg-gray-50 dark:bg-neutral-800/50 border-b border-gray-200 dark:border-neutral-800"
+            style={{ minHeight: TABLE_HEADER_MIN_HEIGHT }}
+          >
+            {columns.map((col) => (
+              <View key={col.key} className="justify-center px-4 py-3" style={{ width: col.width }}>
+                <Text numberOfLines={1} className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  {col.label}
+                </Text>
+              </View>
+            ))}
+          </View>
+          {logs.map((log, i) => (
+            <Pressable
+              key={log.id}
+              onPress={() => onOpen(log)}
+              accessibilityRole="button"
+              accessibilityLabel={`Details for ${activityDescription(log)}`}
+              className={`flex-row items-center active:bg-gray-50 dark:active:bg-neutral-800/60 ${
+                i < logs.length - 1 ? "border-b border-gray-100 dark:border-neutral-800" : ""
+              }`}
+              style={{ minHeight: TABLE_ROW_MIN_HEIGHT }}
+            >
+              {columns.map((col) => (
+                <View key={col.key} className="justify-center px-4 py-3" style={{ width: col.width }}>
+                  {col.render(log)}
+                </View>
+              ))}
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+};
+
 const ActivityLogs = () => {
   const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
@@ -741,6 +942,11 @@ const ActivityLogs = () => {
   const [perPage, setPerPage] = useState(5);
   const [refreshing, setRefreshing] = useState(false);
   const [statsNonce, setStatsNonce] = useState(0);
+  // Cards first: the web shows the activity as one list. Table is the shared
+  // alternative layout (Manage Attractions' toggle).
+  const [viewMode, setViewMode] = useState<ViewMode>("cards");
+  // The entry a table row opened; its details show in a sheet.
+  const [detailsLog, setDetailsLog] = useState<ActivityLogEntry | null>(null);
   // Rows whose metadata panel is expanded (the web's `expandedLogIds`).
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const toggleExpanded = useCallback((id: number) => {
@@ -989,37 +1195,40 @@ const ActivityLogs = () => {
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header */}
-      <View className="bg-white dark:bg-neutral-900 pt-12 pb-5 px-5 w-full relative overflow-hidden z-10 border-b border-gray-100 dark:border-neutral-800">
-        <View className="flex-row items-center justify-between relative z-10">
+      {/* Header — back, title, and the primary Export action (Manage Attractions layout). */}
+      <View className="bg-white dark:bg-neutral-900 pt-12 pb-3 px-4 w-full z-10 border-b border-gray-100 dark:border-neutral-800">
+        <View className="flex-row items-center gap-3">
           <Pressable
             onPress={() => router.back()}
-            className="bg-gray-100 dark:bg-neutral-800 p-2 rounded-full"
+            className="w-9 h-9 items-center justify-center bg-gray-100 dark:bg-neutral-800 rounded-full active:opacity-70"
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
             <Feather name="chevron-left" size={20} color={headerIcon} />
           </Pressable>
-          <Text className="text-gray-900 dark:text-white text-lg font-bold">
-            Location Activity Log
+          <Text
+            numberOfLines={1}
+            className="flex-1 text-gray-900 dark:text-white text-lg font-semibold"
+          >
+            Location Activity Logs
           </Text>
-          {/* Export CSV — icon only, mirroring the back button's dimensions so
-              the title stays centered. Opens the web's export filter modal. */}
+          {/* Export CSV — opens the web's export filter sheet. */}
           <Pressable
             onPress={openExport}
             disabled={exporting}
-            className={`bg-gray-100 dark:bg-neutral-800 p-2 rounded-full ${
-              exporting ? "opacity-60" : "active:opacity-70"
+            className={`flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] ${
+              exporting ? "opacity-60" : "active:opacity-90"
             }`}
             accessibilityRole="button"
             accessibilityLabel="Export CSV"
             accessibilityState={{ disabled: exporting }}
           >
             {exporting ? (
-              <ActivityIndicator size="small" color={PRIMARY} />
+              <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
-              <Feather name="download" size={20} color={headerIcon} />
+              <Feather name="download" size={15} color="#FFFFFF" />
             )}
+            <Text className="text-sm font-semibold text-white">Export</Text>
           </Pressable>
         </View>
       </View>
@@ -1027,6 +1236,7 @@ const ActivityLogs = () => {
       <ScrollView
         className="flex-1"
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         refreshControl={
           <RefreshControl
@@ -1038,174 +1248,222 @@ const ActivityLogs = () => {
           />
         }
       >
-        <View className="px-5">
-          {/* Intro */}
-          <View className="bg-white dark:bg-neutral-900 rounded-2xl p-5 mt-6 mb-5 shadow-sm">
-            <Text className="text-lg font-bold text-gray-900 dark:text-white">
-              Location Activity Log
-            </Text>
-            <Text className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              Track activities across managers and attendants
-            </Text>
-          </View>
+        <View className="px-4 mt-4">
+          <Text className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+            {isCompanyAdmin
+              ? "Track activities across all locations, managers, and attendants"
+              : "Track activities across managers and attendants"}
+          </Text>
 
-          {/* Global workspace location selector (company-admin only) — below the
-              header, above the KPIs. Displays + switches the active location. */}
-          <View className="mb-5">
+          {/* Global workspace location selector (company-admin only). */}
+          <View className="mb-4">
             <LocationWorkspaceSelector />
           </View>
 
           {/* Error state */}
           {!loading && error && (
-            <View className="bg-red-50 border border-red-100 rounded-2xl p-5 mb-5">
-              <Text className="text-red-600 font-semibold">Something went wrong</Text>
-              <Text className="text-red-500 text-sm mt-1">{error}</Text>
+            <View className="flex-row gap-3 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/40 rounded-2xl p-4 mb-4">
+              <Feather name="alert-circle" size={18} color="#DC2626" />
+              <View className="flex-1">
+                <Text className="text-sm font-semibold text-red-700 dark:text-red-400">
+                  Could not load activity
+                </Text>
+                <Text className="text-sm text-red-600/90 dark:text-red-400/80 mt-0.5">{error}</Text>
+                <Pressable
+                  onPress={onRefresh}
+                  className="self-start mt-2.5 px-3 py-1.5 rounded-lg bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-900/50 active:opacity-70"
+                  accessibilityRole="button"
+                >
+                  <Text className="text-xs font-semibold text-red-700 dark:text-red-400">Try again</Text>
+                </Pressable>
+              </View>
             </View>
           )}
 
-          {/* KPI cards — mirror the web getLocationMetrics summary */}
-          <View className="flex-row flex-wrap -mx-1.5 mb-3">
-            <View className="w-1/2">
-              <KpiCard
+          {/* Summary — one panel, four figures (web getLocationMetrics). */}
+          <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 overflow-hidden">
+            <View className="flex-row">
+              <SummaryCell
                 icon="clock"
-                tone={{ bg: "#0644C720", tint: PRIMARY }}
                 title="Total Activities"
                 value={String(stats.total)}
                 hint="All activities"
               />
-            </View>
-            <View className="w-1/2">
-              <KpiCard
+              <SummaryCell
+                divideLeft
                 icon="zap"
-                tone={{ bg: "#10B98120", tint: "#10B981" }}
                 title="Today's Activities"
                 value={String(stats.today)}
                 hint="Last 24 hours"
               />
             </View>
-            {isCompanyAdmin ? (
-              <>
-                <View className="w-1/2">
-                  <KpiCard
+            <View className="flex-row">
+              {isCompanyAdmin ? (
+                <>
+                  <SummaryCell
+                    divideTop
                     icon="user"
-                    tone={{ bg: "#3B82F620", tint: "#3B82F6" }}
                     title="Manager Actions"
                     value={String(stats.managerActions)}
                     hint="Manager activities"
                   />
-                </View>
-                <View className="w-1/2">
-                  <KpiCard
+                  <SummaryCell
+                    divideTop
+                    divideLeft
                     icon="users"
-                    tone={{ bg: "#F59E0B20", tint: "#F59E0B" }}
                     title="Attendant Actions"
                     value={String(stats.attendantActions)}
                     hint="Staff activities"
                   />
-                </View>
-              </>
-            ) : (
-              <>
-                <View className="w-1/2">
-                  <KpiCard
+                </>
+              ) : (
+                <>
+                  <SummaryCell
+                    divideTop
                     icon="shopping-cart"
-                    tone={{ bg: "#F59E0B20", tint: "#F59E0B" }}
                     title="Purchases Made"
                     value={String(stats.purchases)}
                     hint="Total sales"
                   />
-                </View>
-                <View className="w-1/2">
-                  <KpiCard
+                  <SummaryCell
+                    divideTop
+                    divideLeft
                     icon="users"
-                    tone={{ bg: "#8B5CF620", tint: "#8B5CF6" }}
                     title="Active Attendants"
                     value={String(stats.activeAttendants)}
                     hint="Logged in today"
                   />
-                </View>
-              </>
-            )}
+                </>
+              )}
+            </View>
           </View>
 
-          {/* Search */}
-          <View className="flex-row items-center gap-2 bg-white dark:bg-neutral-900 px-4 py-3 rounded-xl border border-gray-100 dark:border-neutral-800 mt-2 mb-3">
-            <Feather name="search" size={16} color="#9CA3AF" />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search activities..."
-              placeholderTextColor="#9CA3AF"
-              className="flex-1 text-sm text-gray-900 dark:text-white"
-            />
-            {search.length > 0 && (
-              <Pressable onPress={() => setSearch("")} hitSlop={8}>
-                <Feather name="x" size={16} color="#9CA3AF" />
-              </Pressable>
-            )}
-          </View>
-
-          {/* Filters — one pill opening the full panel (same as the catalog
-              screens); every filter lives inside the sheet. */}
-          <FilterPill>
-            <PillSegment
-              label={
-                activeFilterCount > 0
-                  ? `Filters (${activeFilterCount})`
-                  : "Filters"
-              }
-              active={sheet === "filters" || activeFilterCount > 0}
+          {/* Search + Filters */}
+          <View className="flex-row items-center gap-2 mt-4 mb-3">
+            <View className="flex-1 flex-row items-center gap-2 h-11 px-3.5 rounded-xl bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800">
+              <Feather name="search" size={16} color="#9CA3AF" />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search activities, users, or locations..."
+                placeholderTextColor="#9CA3AF"
+                returnKeyType="search"
+                className="flex-1 text-sm text-gray-900 dark:text-white"
+              />
+              {search.length > 0 && (
+                <Pressable
+                  onPress={() => setSearch("")}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                >
+                  <Feather name="x-circle" size={16} color="#9CA3AF" />
+                </Pressable>
+              )}
+            </View>
+            <Pressable
               onPress={() => setSheet("filters")}
-              renderIcon={(c) => <Feather name="sliders" size={15} color={c} />}
-            />
-          </FilterPill>
-
-          {/* List header */}
-          {!loading && !error && (
-            <View className="flex-row items-center gap-2 mb-4">
+              accessibilityRole="button"
+              accessibilityLabel={
+                activeFilterCount > 0 ? `Filters, ${activeFilterCount} applied` : "Filters"
+              }
+              className={`flex-row items-center gap-1.5 h-11 px-3.5 rounded-xl border active:opacity-70 ${
+                activeFilterCount > 0
+                  ? "bg-blue-50 dark:bg-blue-900/30 border-[#0644C7]/40"
+                  : "bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-800"
+              }`}
+            >
+              <Feather name="sliders" size={15} color={activeFilterCount > 0 ? PRIMARY : "#6B7280"} />
               <Text
-                numberOfLines={1}
-                className="shrink text-lg font-bold text-gray-900 dark:text-white"
+                className={`text-sm font-medium ${
+                  activeFilterCount > 0
+                    ? "text-[#0644C7] dark:text-blue-300"
+                    : "text-gray-700 dark:text-gray-200"
+                }`}
               >
-                Activities
+                Filters
               </Text>
-              <View className="shrink-0 bg-gray-100 dark:bg-neutral-800 px-2.5 py-0.5 rounded-full">
-                <Text className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                  {total}
+              {activeFilterCount > 0 && (
+                <View className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#0644C7] items-center justify-center">
+                  <Text className="text-[10px] font-bold text-white">{activeFilterCount}</Text>
+                </View>
+              )}
+            </Pressable>
+          </View>
+
+          {/* Applied-filters hint with a one-tap reset. */}
+          {activeFilterCount > 0 && (
+            <View className="flex-row items-center justify-between mb-3 -mt-1">
+              <Text className="text-xs text-gray-500 dark:text-gray-400">
+                {activeFilterCount} {activeFilterCount === 1 ? "filter" : "filters"} applied
+              </Text>
+              <Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button">
+                <Text className="text-xs font-semibold text-[#0644C7] dark:text-blue-300">Clear all</Text>
+              </Pressable>
+            </View>
+          )}
+
+          {/* List header — title + count and the Table / Cards toggle. */}
+          {!loading && !error && (
+            <View className="flex-row items-center justify-between gap-2 mb-3">
+              <View className="flex-row items-baseline gap-2 shrink">
+                <Text
+                  numberOfLines={1}
+                  className="shrink text-base font-semibold text-gray-900 dark:text-white"
+                >
+                  Activities
                 </Text>
+                <Text className="text-sm text-gray-400 dark:text-gray-500">{total}</Text>
               </View>
+              <ViewToggle mode={viewMode} onChange={setViewMode} />
             </View>
           )}
 
           {/* List / states */}
           {loading ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-10 items-center shadow-sm">
+            <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 p-10 items-center">
               <ActivityIndicator color={PRIMARY} />
             </View>
           ) : !error && logs.length === 0 ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-8 items-center shadow-sm">
-              <View className="w-16 h-16 rounded-full bg-gray-100 dark:bg-neutral-800 items-center justify-center mb-3">
-                <Feather name="activity" size={26} color="#9CA3AF" />
+            <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 px-6 py-10 items-center">
+              <View className="w-12 h-12 rounded-full bg-gray-100 dark:bg-neutral-800 items-center justify-center mb-3">
+                <Feather name="activity" size={20} color="#9CA3AF" />
               </View>
-              <Text className="text-gray-700 dark:text-gray-200 font-semibold text-lg">
+              <Text className="text-base font-semibold text-gray-900 dark:text-white">
                 No activity found
               </Text>
-              <Text className="text-gray-400 dark:text-gray-500 text-sm text-center mt-1 max-w-xs">
+              <Text className="text-sm text-gray-500 dark:text-gray-400 text-center mt-1 max-w-xs">
                 Try a different action type, location, or search term.
               </Text>
+              {(activeFilterCount > 0 || search.trim() !== "") && (
+                <Pressable
+                  onPress={clearFilters}
+                  className="mt-4 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-neutral-700 active:opacity-70"
+                  accessibilityRole="button"
+                >
+                  <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                    Clear search & filters
+                  </Text>
+                </Pressable>
+              )}
             </View>
           ) : (
             !error && (
               <>
-                {logs.map((log) => (
-                  <LogCard
-                    key={log.id}
-                    log={log}
-                    showLocation={isCompanyAdmin}
-                    expanded={expandedIds.has(log.id)}
-                    onToggleExpanded={() => toggleExpanded(log.id)}
-                  />
-                ))}
+                {/* Both layouts render the same page; switching never refetches. */}
+                {viewMode === "table" ? (
+                  <LogsTable logs={logs} showLocation={isCompanyAdmin} onOpen={setDetailsLog} />
+                ) : (
+                  logs.map((log) => (
+                    <LogCard
+                      key={log.id}
+                      log={log}
+                      showLocation={isCompanyAdmin}
+                      expanded={expandedIds.has(log.id)}
+                      onToggleExpanded={() => toggleExpanded(log.id)}
+                    />
+                  ))
+                )}
 
                 <Pagination
                   page={page}
@@ -1220,6 +1478,24 @@ const ActivityLogs = () => {
           )}
         </View>
       </ScrollView>
+
+      {/* A table row's details: the same content as an expanded card. */}
+      <BottomSheet
+        visible={detailsLog != null}
+        onClose={() => setDetailsLog(null)}
+        title="Activity details"
+      >
+        <ScrollView className="px-5 pb-8" showsVerticalScrollIndicator={false}>
+          {detailsLog && (
+            <LogCard
+              log={detailsLog}
+              showLocation={isCompanyAdmin}
+              expanded
+              onToggleExpanded={() => setDetailsLog(null)}
+            />
+          )}
+        </ScrollView>
+      </BottomSheet>
 
       {/* Filters — one panel holding every filter (same shape as the catalog
           screens' FiltersSheet). Values apply live to the list behind it. */}
