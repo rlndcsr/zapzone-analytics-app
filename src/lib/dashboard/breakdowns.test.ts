@@ -4,10 +4,64 @@ import { describe, it } from "node:test";
 import {
   bookingStatusLabel,
   buildBreakdown,
+  buildMoneyBreakdown,
   countBreakdown,
   percentageOf,
   rescaleBreakdown,
 } from "./breakdowns.ts";
+
+describe("buildMoneyBreakdown (receipts by channel, Web parity)", () => {
+  const view = (rows: { label: string; count: number | null | undefined }[]) =>
+    buildMoneyBreakdown(rows).map((r) => [r.label, r.count, r.percentage]);
+  const shareOk = (rows: { percentage: number }[]) =>
+    rows.every((r) => Number.isFinite(r.percentage) && r.percentage >= 0 && r.percentage <= 100);
+
+  it("shares positive receipts by size", () => {
+    assert.deepEqual(view([{ label: "Online", count: 300 }, { label: "In-store", count: 100 }]), [
+      ["Online", 300, 75],
+      ["In-store", 100, 25],
+    ]);
+  });
+
+  it("keeps a refund-driven negative signed, sharing by everything that moved", () => {
+    assert.deepEqual(view([{ label: "Online", count: 150 }, { label: "In-store", count: -50 }]), [
+      ["Online", 150, 75],
+      ["In-store", -50, 25],
+    ]);
+    assert.deepEqual(view([{ label: "Online", count: -40 }]), [["Online", -40, 100]]);
+  });
+
+  it("drops zero rows, and returns nothing at all when everything is zero (no 0/0)", () => {
+    assert.deepEqual(view([{ label: "Online", count: 0 }, { label: "In-store", count: 80 }]), [["In-store", 80, 100]]);
+    assert.deepEqual(view([{ label: "Online", count: 0 }, { label: "In-store", count: 0 }]), []);
+    assert.deepEqual(view([]), []);
+  });
+
+  it("drops unavailable amounts rather than show them as zero or let them poison the shares", () => {
+    const rows = buildMoneyBreakdown([
+      { label: "Online", count: 90 },
+      { label: "In-store", count: null },
+      { label: "Unclassified", count: undefined },
+      { label: "Bad", count: Number.NaN },
+      { label: "Worse", count: Number.POSITIVE_INFINITY },
+      { label: "Other", count: 10 },
+    ]);
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.count, r.percentage]),
+      [
+        ["Online", 90, 90],
+        ["Other", 10, 10],
+      ],
+    );
+    assert.equal(shareOk(rows), true);
+  });
+
+  it("never rewrites the amounts it is given", () => {
+    const rows = buildMoneyBreakdown([{ label: "Online", count: 12.345 }, { label: "In-store", count: -0.5 }]);
+    assert.deepEqual(rows.map((r) => r.count), [12.345, -0.5]);
+    assert.equal(shareOk(rows), true);
+  });
+});
 
 describe("percentageOf", () => {
   it("rounds, and is 0 over an empty total", () => {

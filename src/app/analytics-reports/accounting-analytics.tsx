@@ -20,6 +20,23 @@ import {
 import { AnalyticsSkeleton } from "../../components/ui/skeleton/AnalyticsSkeleton";
 import { ALL_LOCATIONS_SCOPE } from "../../lib/analytics/accountingScope";
 import {
+  DAILY_RECEIPTS_EMPTY,
+  DAILY_RECEIPTS_HINT,
+  DEFAULT_RECEIPTS_GROUP_BY,
+  RECEIPT_COLUMNS,
+  RECEIPTS_GROUP_BY_OPTIONS,
+  receiptsRowHeading,
+  signedMoney,
+  type DailyReceipts,
+  type ReceiptAmounts,
+  type ReceiptsGroupBy,
+} from "../../lib/analytics/receipts";
+import {
+  presetDates,
+  venueTodayKey,
+  type DatePreset,
+} from "../../lib/analytics/reportDates";
+import {
   analyticsViewState,
   formatClockTime,
   formatMoney,
@@ -42,36 +59,6 @@ const PRIMARY = "#0644C7";
  * manager picking it still only ever sees their own venue.
  */
 const ALL_LOCATIONS = ALL_LOCATIONS_SCOPE;
-
-/** Date -> "YYYY-MM-DD" (local). */
-function ymd(d: Date): string {
-  return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, "0")}-${`${d.getDate()}`.padStart(2, "0")}`;
-}
-
-type DatePreset = "today" | "yesterday" | "7d" | "month" | "custom";
-
-/** Local start/end dates for a quick pick ("Last 7 days" counts today in). */
-function presetDates(preset: Exclude<DatePreset, "custom">, now = new Date()) {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const shift = (days: number) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() + days);
-    return ymd(d);
-  };
-  switch (preset) {
-    case "today":
-      return { start: ymd(today), end: ymd(today) };
-    case "yesterday":
-      return { start: shift(-1), end: shift(-1) };
-    case "7d":
-      return { start: shift(-6), end: ymd(today) };
-    case "month":
-      return {
-        start: ymd(new Date(today.getFullYear(), today.getMonth(), 1)),
-        end: ymd(today),
-      };
-  }
-}
 
 const DATE_PRESETS: { value: Exclude<DatePreset, "custom">; label: string }[] = [
   { value: "today", label: "Today" },
@@ -214,6 +201,126 @@ function CategoryRow({
   );
 }
 
+/** A money figure as the server sent it: signed, red when negative, "—" when unavailable. */
+function ReceiptValue({ value, strong }: { value: number | null; strong?: boolean }) {
+  return (
+    <Text
+      numberOfLines={1}
+      className={`text-sm ${strong ? "font-bold" : "font-medium"} ${
+        value != null && value < 0 ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-white"
+      }`}
+    >
+      {signedMoney(value)}
+    </Text>
+  );
+}
+
+type ReceiptColumn = (typeof RECEIPT_COLUMNS)[number];
+
+/** One receipts line: its label, then each channel shown and the server's own total. */
+function ReceiptLine({
+  label,
+  type,
+  amounts,
+  columns,
+  strong,
+}: {
+  label: string;
+  type?: string | null;
+  amounts: ReceiptAmounts;
+  columns: ReceiptColumn[];
+  strong?: boolean;
+}) {
+  return (
+    <View className="py-2.5 border-t border-gray-100 dark:border-neutral-800">
+      <View className="flex-row items-center gap-2 mb-1.5">
+        <Text
+          numberOfLines={1}
+          className={`flex-1 text-sm ${strong ? "font-bold" : "font-medium"} text-gray-900 dark:text-white`}
+        >
+          {label}
+        </Text>
+        {!!type && <Text className="text-xs text-gray-500 dark:text-gray-400">{type}</Text>}
+      </View>
+      <View className="flex-row gap-2">
+        {columns.map((column) => (
+          <View key={column.key} className="flex-1">
+            <Text numberOfLines={1} className="text-[11px] text-gray-500 dark:text-gray-400">
+              {column.label}
+            </Text>
+            <ReceiptValue value={amounts[column.key]} strong={strong} />
+          </View>
+        ))}
+        <View className="flex-1">
+          <Text className="text-[11px] text-gray-500 dark:text-gray-400">Total</Text>
+          <ReceiptValue value={amounts.total} strong />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Daily Receipts (Web 47b70b1): payments and refunds by the business day they post. Every figure,
+ * row, day total and grand total is the server's; the Unclassified column shows only when the server
+ * says there is something in it (`has_unclassified`).
+ */
+function DailyReceiptsPanel({ receipts }: { receipts: DailyReceipts }) {
+  const columns = RECEIPT_COLUMNS.filter(
+    (column) => column.key !== "unclassified" || receipts.hasUnclassified,
+  );
+  const severalDays = receipts.days.length > 1;
+  return (
+    <AnalyticsPanel
+      icon="credit-card"
+      title="Daily Receipts"
+      subtitle={`${DAILY_RECEIPTS_HINT} By ${receiptsRowHeading(receipts.groupBy).toLowerCase()}.`}
+    >
+      <View className="flex-row gap-2 mb-2">
+        {columns.map((column) => (
+          <View
+            key={column.key}
+            className="flex-1 rounded-xl border border-gray-100 bg-gray-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-800/40"
+          >
+            <Text numberOfLines={2} className="text-[11px] font-medium text-gray-500 dark:text-gray-400">
+              {column.label}
+            </Text>
+            <ReceiptValue value={receipts.totals[column.key]} strong />
+          </View>
+        ))}
+      </View>
+      {receipts.days.length === 0 ? (
+        <PanelEmpty message={DAILY_RECEIPTS_EMPTY} />
+      ) : (
+        <View>
+          {receipts.days.map((day) => (
+            <View key={day.date}>
+              {severalDays && (
+                <Text className="mt-3 mb-0.5 text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                  {formatShortDate(day.date)}
+                </Text>
+              )}
+              {day.rows.map((row) => (
+                <ReceiptLine
+                  key={`${day.date}-${row.key}`}
+                  label={row.label}
+                  type={row.type}
+                  amounts={row}
+                  columns={columns}
+                />
+              ))}
+              {severalDays && (
+                <ReceiptLine label="Day total" amounts={day.totals} columns={columns} strong />
+              )}
+            </View>
+          ))}
+          <ReceiptLine label="TOTAL" amounts={receipts.totals} columns={columns} strong />
+        </View>
+      )}
+    </AnalyticsPanel>
+  );
+}
+
 /** What a successful load was for, so the figures are labelled truthfully. */
 type Loaded = { key: string; dates: string; at: Date };
 
@@ -232,16 +339,20 @@ const AccountingAnalytics = () => {
       : activeLocation.id
     : (ownLocationId ?? ALL_LOCATIONS);
 
-  // Today, as the web opens.
+  // The venue's today, as the web opens (michiganTodayKey) — receipts count by the venue's
+  // business day, so the phone's own date must not decide it.
   const [preset, setPreset] = useState<DatePreset>("today");
-  const [start, setStart] = useState(() => ymd(new Date()));
-  const [end, setEnd] = useState(() => ymd(new Date()));
+  const [start, setStart] = useState(() => venueTodayKey());
+  const [end, setEnd] = useState(() => venueTodayKey());
   const [showDateSheet, setShowDateSheet] = useState(false);
   const [viewMode, setViewMode] = useState<"booked_on" | "booked_for">(
     "booked_on",
   );
   const [categoryFilter, setCategoryFilter] = useState("");
   const [availableCategories, setAvailableCategories] = useState<string[]>([]);
+  const [receiptsGroupBy, setReceiptsGroupBy] = useState<ReceiptsGroupBy>(
+    DEFAULT_RECEIPTS_GROUP_BY,
+  );
 
   const [report, setReport] = useState<AccountingReport | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -249,7 +360,9 @@ const AccountingAnalytics = () => {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const currentKey = `${locationId}|${start}|${end}|${viewMode}|${categoryFilter}`;
+  // The grouping is part of what was asked for: a reply for another grouping (or dates, or
+  // location) is stale, and the request guard below drops it.
+  const currentKey = `${locationId}|${start}|${end}|${viewMode}|${categoryFilter}|${receiptsGroupBy}`;
 
   // Bumped per load, so changing the location/dates/view quickly shows the last
   // choice's report, not whichever reply happened to arrive last.
@@ -274,6 +387,7 @@ const AccountingAnalytics = () => {
         endDate: end || undefined,
         viewMode,
         categoryFilter: categoryFilter || undefined,
+        receiptsGroupBy,
       });
       if (!isCurrent()) return;
       setReport(next);
@@ -297,7 +411,7 @@ const AccountingAnalytics = () => {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [locationId, start, end, viewMode, categoryFilter, currentKey]);
+  }, [locationId, start, end, viewMode, categoryFilter, receiptsGroupBy, currentKey]);
 
   useEffect(() => {
     void load();
@@ -337,11 +451,17 @@ const AccountingAnalytics = () => {
       { icon: "hash", title: "Qty Sold", value: formatNumber(s?.qtySold ?? 0), hint: "" },
       { icon: "dollar-sign", title: "Gross Sales", value: money(s?.grossSales), hint: "" },
       { icon: "tag", title: "Discounts", value: `-${money(s?.discounts)}`, hint: "" },
-      { icon: "file-text", title: "Net Sales", value: money(s?.netSales), hint: "" },
-      { icon: "percent", title: "Fees", value: money(s?.fees), hint: "" },
-      { icon: "briefcase", title: "Tax", value: money(s?.tax), hint: "" },
-      { icon: "file", title: "Total Billed", value: money(s?.totalBilled), hint: "" },
-      { icon: "dollar-sign", title: "Collected", value: money(s?.collected), hint: "" },
+      // Web 47b70b1: Net Sales dropped; fees and tax are split by each fee support's charge type.
+      { icon: "percent", title: "Customer Fees", value: money(s?.fees), hint: "", info: "Billed non-tax charges." },
+      { icon: "briefcase", title: "Tax Charged", value: money(s?.tax), hint: "", info: "Billed tax." },
+      { icon: "file", title: "Total Billed", value: money(s?.totalBilled), hint: "", info: "The bill after discounts." },
+      {
+        icon: "dollar-sign",
+        title: "Collected",
+        value: money(s?.collected),
+        hint: "",
+        info: "Paid so far on these bookings and orders, whenever the payment posted. Daily receipts by posting day are above.",
+      },
       { icon: "credit-card", title: "Authorize Payment", value: money(s?.authorizePayment), hint: "" },
       { icon: "credit-card", title: "Gateway Net", value: money(s?.gatewayNet), hint: "" },
     ];
@@ -376,7 +496,8 @@ const AccountingAnalytics = () => {
       >
         <View className="px-4 mt-4 gap-4">
           <Text className="text-sm text-gray-500 dark:text-gray-400">
-            Purchases made on the selected dates
+            Daily receipts count each payment and refund on the business day it posts. Sales cover{" "}
+            {viewMode === "booked_for" ? "visits scheduled for" : "purchases made on"} the selected dates.
           </Text>
 
           {/* Dates, date basis and category. */}
@@ -429,6 +550,22 @@ const AccountingAnalytics = () => {
               />
             </View>
 
+            {/* The web's Daily Receipts "By location / By item" switch. It sits with the other
+                filters, outside the figures, so it still works while a reply is loading or failed. */}
+            <View className="flex-row flex-wrap items-center gap-2 mt-3">
+              <Text className="text-xs font-medium text-gray-500 dark:text-gray-400 mr-1">
+                Receipts
+              </Text>
+              {RECEIPTS_GROUP_BY_OPTIONS.map((option) => (
+                <FilterChip
+                  key={option.value}
+                  label={option.label}
+                  selected={receiptsGroupBy === option.value}
+                  onPress={() => setReceiptsGroupBy(option.value)}
+                />
+              ))}
+            </View>
+
             {/* Narrows Parties and Attractions server-side. Events and Add-ons
                 are reported whole whatever is picked here — the backend does
                 not filter those two sections. */}
@@ -457,7 +594,7 @@ const AccountingAnalytics = () => {
             )}
           </View>
 
-          {view.body === "skeleton" && <AnalyticsSkeleton tiles={10} panels={1} />}
+          {view.body === "skeleton" && <AnalyticsSkeleton tiles={9} panels={2} />}
 
           {view.body === "error" && (
             <ListErrorBanner
@@ -487,6 +624,10 @@ const AccountingAnalytics = () => {
               pointerEvents={view.stale ? "none" : "auto"}
               className="gap-4"
             >
+              {/* Shown only when the server sent a readable block — an older server's missing
+                  receipts are not presented as a report with nothing in it. */}
+              {report.receipts && <DailyReceiptsPanel receipts={report.receipts} />}
+
               <SummaryPanel figures={figures} />
 
               {/* Where the Discounts figure came from — the web's "Discounts by
@@ -520,7 +661,9 @@ const AccountingAnalytics = () => {
               <AnalyticsPanel
                 icon="layers"
                 title="Sales by Category"
-                subtitle="Breakdown by Parties, Attractions, Events, and Add-ons"
+                subtitle={`Bookings and purchases ${
+                  viewMode === "booked_for" ? "scheduled for" : "made on"
+                } the selected dates, by Parties, Attractions, Events, and Add-ons`}
               >
                 {report.categories.length === 0 ? (
                   <PanelEmpty message="No sales for these dates." />

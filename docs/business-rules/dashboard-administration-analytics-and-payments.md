@@ -72,6 +72,27 @@
 - **Verification:** Test-backed (`src/lib/dashboard/activityCategories.test.ts`)
 - **Open questions:** None.
 
+### BR-DASH-008 — Online Revenue is the server's receipts by channel, not total revenue
+- **Rule:**
+  - The manager and attendant revenue card shows `metrics.onlineRevenue`.
+  - The sub-line shows `inStoreCollected`, plus `unclassifiedReceipts` when non-zero.
+  - "Receipts by channel" shows those three signed, with shares of |value| (zero and unavailable rows dropped) and
+    no total row.
+  - On Locations, `locationStats[].onlineRevenue` ranks locations, with unavailable last.
+  - These are **receipts**: payments less refunds *posted* in the window, the channel decided server-side
+    (`Payment::channelFor`, `DailyReceiptsService`). That is a different figure from `totalRevenue` (paid on orders
+    placed in the period), which is never used as a fallback.
+  - A missing figure shows "—"; zero shows `$0.00`; negatives show `-$X.XX`.
+- **Workflow:** Home (location_manager, attendant), Location tab.
+- **Enforcement layer:** Backend (calculation and classification); Mobile client logic (display only).
+- **Evidence:** Backend `2bbd0fa` `MetricsController` (`buildScopedPayload`, `getLocationStats`),
+  `DailyReceiptsService::totals`/`totalsByLocation`. Mobile `dashboardConfig.ts` (`receiptsPart`,
+  `receiptsSection`), `breakdowns.ts` (`buildMoneyBreakdown`), `lib/analytics/receipts.ts`.
+- **Exceptions:** None.
+- **Verification:** Test-backed (`dashboardConfig.test.ts`, `breakdowns.test.ts`, `receipts.test.ts`). Comparison
+  against Web with synthetic data is pending.
+- **Open questions:** None.
+
 ## Login, accounts & profile
 
 ### BR-PROFILE-001 — Sign-in form validation and error mapping
@@ -238,6 +259,27 @@
 - **Evidence:** `src/app/analytics-reports/page-analytics.tsx` (parallel `fetch*` calls with `.catch` fallbacks)
 - **Exceptions:** None found.
 - **Verification:** Source-verified
+- **Open questions:** None.
+
+### BR-ANALYTICS-006 — Accounting Daily Receipts are by posting day, grouped by the server
+- **Rule:**
+  - The accounting report sends `receipts_group_by` (`location` | `item`) with the report's own location, dates,
+    view and category.
+  - `primary.receipts` lists, per posting day (venue-local), each location's or item's online, in-store and
+    unclassified receipts and the server's total, with day and grand totals.
+  - Refunds and voids are negative on the day they post.
+  - Mobile shows these as sent, with Unclassified only when `has_unclassified`, and hides the section when the
+    block is absent or unreadable.
+  - The report opens on the venue's today (America/Detroit).
+- **Workflow:** Accounting Analytics.
+- **Enforcement layer:** Backend (calculation, classification, totals); Mobile client logic (display, grouping
+  request, venue-day default).
+- **Evidence:** Backend `2bbd0fa` `AccountingAnalyticsController::getReport`, `DailyReceiptsService::daily`. Web
+  `47b70b1` `AccountingAnalytics.tsx` (`DailyReceiptsSection`, `michiganTodayKey`). Mobile `receipts.ts`,
+  `accountingScope.ts` (`accountingReportQuery`), `reportDates.ts`, `accounting-analytics.tsx`.
+- **Exceptions:** None.
+- **Verification:** Test-backed (`receipts.test.ts`). Screen wiring is Source-verified; device and integration
+  checks are pending.
 - **Open questions:** None.
 
 ## Payments

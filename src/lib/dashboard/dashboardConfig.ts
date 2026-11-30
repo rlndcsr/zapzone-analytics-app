@@ -6,10 +6,11 @@ import type {
 } from "../../services/metricsService";
 import {
   bookingStatusLabel,
-  buildBreakdown,
+  buildMoneyBreakdown,
   countBreakdown,
   rescaleBreakdown,
 } from "./breakdowns.ts";
+import { receiptFigure, signedMoney } from "../analytics/receipts.ts";
 
 // Role-based dashboard config: the web renders a component per role, mobile
 // drives one screen from this so role logic (cards, endpoint, etc.) lives here.
@@ -17,7 +18,11 @@ import {
 /** Which backend metrics endpoint powers the dashboard for a role. */
 export type MetricsSource = "dashboard" | "attendant";
 
-export type MetricFormat = "number" | "currency";
+/**
+ * "signedCurrency" is money that can go negative (receipts net of refunds): "-$12.00", and "—" for
+ * an unavailable value. Plain "currency" is left exactly as it was for every other card.
+ */
+export type MetricFormat = "number" | "currency" | "signedCurrency";
 
 export type SubtitleFn = (metrics: DashboardTotals) => string;
 
@@ -70,13 +75,15 @@ const signedPendingPart: SubtitleFn = (m) =>
 const managerSignedPendingPart: SubtitleFn = (m) =>
   `${m.completedWaivers ?? 0} signed • ${m.pendingWaivers ?? 0} pending`;
 
-// Total Revenue (manager and attendant): "Bkgs: $X • Tix: $Y[ • Events: $Z]" (rounded).
-const revenuePart: SubtitleFn = (m) => {
-  const base = `Bkgs: $${Math.round(amount(m, "bookingRevenue"))} • Tix: $${Math.round(
-    amount(m, "purchaseRevenue"),
-  )}`;
-  const events = amount(m, "eventPurchaseRevenue");
-  return events > 0 ? `${base} • Events: $${Math.round(events)}` : base;
+// Online Revenue (manager and attendant, Web 47b70b1): "In-store: $X[ • Unclassified: $Y]" —
+// the server's own receipt figures, signed; Unclassified only when it holds something; an
+// unavailable In-store shows "—", never $0.00.
+const receiptsPart: SubtitleFn = (m) => {
+  const base = `In-store: ${signedMoney(receiptFigure(m.inStoreCollected))}`;
+  const unclassified = receiptFigure(m.unclassifiedReceipts);
+  return unclassified != null && unclassified !== 0
+    ? `${base} • Unclassified: ${signedMoney(unclassified)}`
+    : base;
 };
 
 // Manager Avg Booking: "N tickets sold[ • M event tickets]".
@@ -225,16 +232,18 @@ export const METRIC_CARDS = {
     gradient: ["#4338CA", "#6366F1"],
     info: 'Waivers for visits in the selected period, scoped to the selected location, counted on the day each waiver covers. "Signed" are completed waivers; pending are not yet signed. Open the card for the split by status, by source, adults vs minors covered, the adult age brackets, and the minors\' ages as of the waiver date.',
   },
+  // Receipts, not sales (WS3): the server's `onlineRevenue`. No fallback — `totalRevenue` is a
+  // different figure (paid on orders placed in the period) and must never stand in for it.
   revenue: {
     key: "revenue",
-    title: "Total Revenue",
-    valueField: "totalRevenue",
-    format: "currency",
-    subtitle: revenuePart,
+    title: "Online Revenue",
+    valueField: "onlineRevenue",
+    format: "signedCurrency",
+    subtitle: receiptsPart,
     icon: "dollar-sign.png",
     color: "#16A34A",
     gradient: ["#16A34A", "#4ADE80"],
-    info: "Money actually collected (amount paid) on package bookings, attraction orders, and event orders placed in the period. Cancelled/refunded orders are excluded. Outstanding balances are not included.",
+    info: "Online payments posted in the period, less online refunds posted in it. Includes tax and customer fees in those payments. Cash and venue-terminal payments recorded in ZapZone are shown separately as in-store.",
   },
 
   newBookings: {
@@ -360,19 +369,21 @@ const confirmedSections: SectionsFn = (d) => [
   },
 ];
 
-const revenueSourceSection = (d: DashboardData): BreakdownSectionDef => ({
-  title: "Where it came from",
-  items: buildBreakdown([
-    { label: "Package bookings", count: amount(d.metrics, "bookingRevenue") },
-    { label: "Attraction tickets", count: amount(d.metrics, "purchaseRevenue") },
-    { label: "Event tickets", count: amount(d.metrics, "eventPurchaseRevenue") },
+// Web `buildMoneyBreakdown` + `showTotal: false`: the channels as the server reported them, signed,
+// with no total row — nothing is added up on the device.
+const receiptsSection = (d: DashboardData): BreakdownSectionDef => ({
+  title: "Receipts by channel",
+  items: buildMoneyBreakdown([
+    { label: "Online revenue", count: receiptFigure(d.metrics.onlineRevenue) },
+    { label: "In-store collected", count: receiptFigure(d.metrics.inStoreCollected) },
+    { label: "Unclassified receipts", count: receiptFigure(d.metrics.unclassifiedReceipts) },
   ]),
-  format: "currency",
-  totalLabel: "Collected",
+  format: "signedCurrency",
+  showTotal: false,
 });
 
 const managerRevenueSections: SectionsFn = (d) => [
-  revenueSourceSection(d),
+  receiptsSection(d),
   {
     title: "Attraction tickets sold",
     items: d.breakdowns?.attractionBreakdown ?? [],
@@ -385,7 +396,7 @@ const managerRevenueSections: SectionsFn = (d) => [
   },
 ];
 
-const attendantRevenueSections: SectionsFn = (d) => [revenueSourceSection(d)];
+const attendantRevenueSections: SectionsFn = (d) => [receiptsSection(d)];
 
 const ticketSalesSections: SectionsFn = (d) => [
   {
@@ -632,6 +643,7 @@ export function formatMetricValue(
   value: number,
   format: MetricFormat = "number",
 ): string {
+  if (format === "signedCurrency") return signedMoney(value);
   if (format === "currency") {
     return `$${value.toLocaleString("en-US", {
       minimumFractionDigits: 2,

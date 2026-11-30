@@ -23,6 +23,11 @@ import {
   OverviewCardsSkeleton,
   TopCardsSkeleton,
 } from "../../components/ui/skeleton/LocationSkeleton";
+import {
+  rankByOnlineRevenue,
+  receiptFigure,
+  signedMoney,
+} from "../../lib/analytics/receipts";
 import { useDashboardMetrics } from "../../lib/hooks/useDashboardMetrics";
 import { useNotifications } from "../../lib/hooks/useNotifications";
 import { useTabSettled } from "../../lib/hooks/useTabSettled";
@@ -43,18 +48,15 @@ type LocationRow = {
   events: number;
   waivers: number;
   waiversSigned: number;
-  revenue: number;
   utilization: number;
-  bookingRevenue: number;
-  purchaseRevenue: number;
-  eventPurchaseRevenue: number;
+  /**
+   * Receipts by channel (Web 47b70b1, Backend 2bbd0fa): payments less refunds posted in the
+   * window, channel decided by the server. Null when the server didn't send it — shown as "—".
+   */
+  onlineRevenue: number | null;
+  inStoreCollected: number | null;
+  unclassifiedReceipts: number | null;
 };
-
-const formatMoney = (value: number) =>
-  `$${value.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 
 /** Utilization track + percentage. Web renders one brand blue for every
  *  location, so the fill is not thresholded here either. */
@@ -112,7 +114,7 @@ const StatCell = ({
 );
 
 /** Smaller label/value pair for the per-source revenue breakdown row. */
-const RevenueCell = ({ label, value }: { label: string; value: number }) => (
+const RevenueCell = ({ label, value }: { label: string; value: number | null }) => (
   <View className="flex-1 pr-2">
     <Text className="text-[10px] text-gray-400 dark:text-gray-500 mb-0.5">
       {label}
@@ -123,9 +125,20 @@ const RevenueCell = ({ label, value }: { label: string; value: number }) => (
       adjustsFontSizeToFit
       minimumFontScale={0.8}
     >
-      {formatMoney(value)}
+      {signedMoney(value)}
     </Text>
   </View>
+);
+
+/** Online / In-store / Unclassified (only when it holds something) — Web's card footer. */
+const ReceiptCells = ({ location }: { location: LocationRow }) => (
+  <>
+    <RevenueCell label="Online" value={location.onlineRevenue} />
+    <RevenueCell label="In-store" value={location.inStoreCollected} />
+    {location.unclassifiedReceipts != null && location.unclassifiedReceipts !== 0 && (
+      <RevenueCell label="Unclassified" value={location.unclassifiedReceipts} />
+    )}
+  </>
 );
 
 const TopLocationCard = ({
@@ -160,10 +173,13 @@ const TopLocationCard = ({
       </View>
       <View className="items-end">
         <Text className="text-xs text-gray-500 dark:text-gray-400 mb-0.5">
-          Revenue
+          Online Revenue
         </Text>
         <Text className="text-lg font-bold text-[#0644C7]">
-          {formatMoney(location.revenue)}
+          {signedMoney(location.onlineRevenue)}
+        </Text>
+        <Text className="text-[10px] text-gray-500 dark:text-gray-400">
+          In-store {signedMoney(location.inStoreCollected)}
         </Text>
       </View>
     </View>
@@ -184,11 +200,9 @@ const TopLocationCard = ({
       <UtilizationBar value={location.utilization} />
     </View>
 
-    {/* Revenue split by source */}
+    {/* Receipts by channel (the server's figures) */}
     <View className="flex-row pt-3 border-t border-[#0644C7]/20">
-      <RevenueCell label="Bookings Rev." value={location.bookingRevenue} />
-      <RevenueCell label="Tickets Rev." value={location.purchaseRevenue} />
-      <RevenueCell label="Events Rev." value={location.eventPurchaseRevenue} />
+      <ReceiptCells location={location} />
     </View>
   </View>
 );
@@ -235,7 +249,7 @@ const OverviewCard = ({ location }: { location: LocationRow }) => (
     </View>
 
     <View className="flex-row mb-3">
-      <StatCell label="Revenue" value={formatMoney(location.revenue)} />
+      <StatCell label="Online Revenue" value={signedMoney(location.onlineRevenue)} />
       <View className="flex-1">
         <Text className="text-xs text-gray-500 dark:text-gray-400 mb-1">
           Utilization
@@ -247,9 +261,7 @@ const OverviewCard = ({ location }: { location: LocationRow }) => (
     </View>
 
     <View className="flex-row pt-3 border-t border-gray-100 dark:border-neutral-800">
-      <RevenueCell label="Bookings Rev." value={location.bookingRevenue} />
-      <RevenueCell label="Tickets Rev." value={location.purchaseRevenue} />
-      <RevenueCell label="Events Rev." value={location.eventPurchaseRevenue} />
+      <ReceiptCells location={location} />
     </View>
   </View>
 );
@@ -303,11 +315,11 @@ const Location = () => {
       events: Number(stats.eventPurchases ?? 0),
       waivers: Number(stats.waivers ?? 0),
       waiversSigned: Number(stats.waiversSigned ?? 0),
-      revenue: Number(stats.revenue ?? 0),
       utilization: Number(stats.utilization ?? 0),
-      bookingRevenue: Number(stats.bookingRevenue ?? 0),
-      purchaseRevenue: Number(stats.purchaseRevenue ?? 0),
-      eventPurchaseRevenue: Number(stats.eventPurchaseRevenue ?? 0),
+      // the server's receipt figures as sent; unavailable stays null, never 0
+      onlineRevenue: receiptFigure(stats.onlineRevenue),
+      inStoreCollected: receiptFigure(stats.inStoreCollected),
+      unclassifiedReceipts: receiptFigure(stats.unclassifiedReceipts),
     }));
   }, [data]);
 
@@ -325,10 +337,10 @@ const Location = () => {
     [allLocations, selectedLocation],
   );
 
-  // Web sorts both sections by revenue descending, with no tiebreaker — the
-  // sort is stable, so equal-revenue locations keep their API order.
+  // Web 47b70b1 ranks both sections by online revenue, descending, no tiebreaker (stable, so
+  // ties keep the API order). A location whose figure is unavailable goes last.
   const sortedLocations = useMemo(
-    () => [...filteredLocations].sort((a, b) => b.revenue - a.revenue),
+    () => rankByOnlineRevenue(filteredLocations),
     [filteredLocations],
   );
 

@@ -1,4 +1,10 @@
-import { accountingLocationParam } from "../lib/analytics/accountingScope";
+import { accountingReportQuery } from "../lib/analytics/accountingScope";
+import {
+  DEFAULT_RECEIPTS_GROUP_BY,
+  mapDailyReceipts,
+  type DailyReceipts,
+  type ReceiptsGroupBy,
+} from "../lib/analytics/receipts";
 import { ApiError, apiRequest, apiUrl } from "../lib/api";
 
 /* ================================================================== */
@@ -438,6 +444,11 @@ export type AccountingReport = {
   locationCount: number;
   summary: AccountingSummary;
   categories: AccountingCategory[];
+  /**
+   * Daily receipts by channel (WS3): payments and refunds by the day they POST. Null when the
+   * server sent no readable block (an older server) — the section is hidden, not shown empty.
+   */
+  receipts: DailyReceipts | null;
 };
 
 type RawCatSummary = Record<string, unknown>;
@@ -478,6 +489,7 @@ export async function fetchAccountingReport({
   endDate,
   viewMode = "booked_on",
   categoryFilter,
+  receiptsGroupBy = DEFAULT_RECEIPTS_GROUP_BY,
 }: {
   token: string;
   locationId: number | null;
@@ -485,17 +497,19 @@ export async function fetchAccountingReport({
   endDate?: string;
   viewMode?: "booked_on" | "booked_for";
   categoryFilter?: string;
+  receiptsGroupBy?: ReceiptsGroupBy;
 }): Promise<AccountingReport> {
-  const qs = new URLSearchParams({
-    location_id: accountingLocationParam(locationId),
-    start_date: startDate,
-    view_mode: viewMode,
+  const qs = accountingReportQuery({
+    locationId,
+    startDate,
+    endDate,
+    viewMode,
+    categoryFilter,
+    receiptsGroupBy,
   });
-  if (endDate) qs.append("end_date", endDate);
-  if (categoryFilter) qs.append("category_filter", categoryFilter);
 
   const res = await apiRequest<{ data?: Record<string, unknown> }>(
-    `/api/accounting-analytics/report?${qs.toString()}`,
+    `/api/accounting-analytics/report?${qs}`,
     { token },
   );
   const data = res.data ?? {};
@@ -536,6 +550,7 @@ export async function fetchAccountingReport({
     locationCount: locationCount > 0 ? locationCount : 1,
     summary: mapSummary(summary),
     categories,
+    receipts: mapDailyReceipts(primary.receipts),
   };
 }
 

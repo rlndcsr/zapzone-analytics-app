@@ -20,6 +20,28 @@ export const buildBreakdown = (
 };
 
 /**
+ * Money that can move both ways — receipts net of refunds (Web `buildMoneyBreakdown`). Each row
+ * keeps its signed amount; its share is of everything that moved, |value| / Σ|values|, so a refund
+ * still has a length and the shares stay within 0–100. Zero rows are dropped. Refinement on Web: a
+ * row whose amount is missing or not a finite number is dropped too (it is unavailable, not zero),
+ * so no share can come out NaN or Infinity.
+ */
+export const buildMoneyBreakdown = (
+  rows: { label: string; count: number | null | undefined }[],
+): BreakdownItem[] => {
+  const known = rows.filter(
+    (row): row is { label: string; count: number } =>
+      typeof row.count === "number" && Number.isFinite(row.count) && row.count !== 0,
+  );
+  const moved = known.reduce((sum, row) => sum + Math.abs(row.count), 0);
+  return known.map((row) => ({
+    label: row.label,
+    count: row.count,
+    percentage: percentageOf(Math.abs(row.count), moved),
+  }));
+};
+
+/**
  * The server rows whose status slug (or, on an older payload, label) is one of
  * `keys`, re-percented over just those rows — e.g. confirmed / checked-in /
  * completed out of `packageStatusBreakdown`, without the pending share.

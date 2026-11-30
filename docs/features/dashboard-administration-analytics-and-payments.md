@@ -42,14 +42,24 @@
 
 - **Roles:** One screen driven by `ROLE_DASHBOARDS` (`src/lib/dashboard/dashboardConfig.ts`, `getDashboardConfig`):
   - company_admin — Packages, Party Participants, Attractions Sold, Events Sold, Memberships, Unique Customers, Confirmed Sales, Waivers; breakdown sheet from server `breakdowns`; timeframe appended to every card sub-line.
-  - location_manager — Packages, New Bookings, Total Revenue, Unique Customers, Confirmed Bookings, Avg Booking, Waivers; per-card breakdown *sections*; Customer Concerns panel.
-  - attendant — Packages, New Bookings, Pending Approvals, Confirmed Bookings, Total Revenue, Ticket Sales; uses the attendant endpoint.
+  - location_manager — Packages, New Bookings, Online Revenue, Unique Customers, Confirmed Bookings, Avg Booking, Waivers; per-card breakdown *sections*; Customer Concerns panel.
+  - attendant — Packages, New Bookings, Pending Approvals, Confirmed Bookings, Online Revenue, Ticket Sales; uses the attendant endpoint.
+  - **Online Revenue (WS3, Web `47b70b1`; BR-DASH-008):**
+    - It shows the server's **receipts**: payments less refunds *posted* in the period, with the channel decided by
+      the Backend.
+    - The value is `onlineRevenue`. The sub-line reads "In-store: …", plus "• Unclassified: …" when non-zero.
+    - Its breakdown is "Receipts by channel": signed rows, shares of |value|, no total row.
+    - Money is signed (`-$X.XX`). A missing figure shows "—", never `$0.00`, and `totalRevenue` never stands in
+      for it.
+    - `totalRevenue` and the bookings/tickets/events revenue fields keep their meaning (amounts paid on orders
+      placed in the period) and are simply no longer shown here.
+    - Avg Booking is unchanged.
   - Unknown/missing role → attendant config (least privilege).
   - Backend (verified): `GET /api/metrics/dashboard/{user}` and `GET /api/metrics/attendant` sit behind `auth:sanctum` + `staff` (`zapzone-backend@ae877e2:routes/api.php`). `MetricsController::dashboard` ignores the `{user}` path segment and always uses the authenticated user; `MetricsController::resolveMetricsLocationId` forces non-admin roles to their own `location_id` and honours `location_id` only for company_admin/admin.
 - **Location scoping:** company admin reads the global active location (`useActiveLocation`, `src/lib/location/activeLocationStore.ts`) and sends `location_id` unless "all"; `LocationWorkspaceSelector` (`src/components/ui/LocationWorkspaceSelector.tsx`) lets a company admin pick a location and lets a multi-location manager switch working location (`switchStaffLocation` → remount via `/switch-account`). Activity by Category uses the picked location for admins (none = all) and the user's own location otherwise.
 - **Main workflows:** Cache-then-network load (`useDashboardMetrics`): paints a ≤5-minute cached snapshot, then overwrites with the live response. "New Bookings" and its breakdown are derived on the device from the full booking list (`fullBookingList`, `filterNewBookings`: created within the timeframe by venue day, not cancelled); "Avg Booking" = `bookingRevenue / totalBookings` (`computeAvgBooking`). Recent Purchases refresh silently every 30 s while focused and the app is active, and on returning to the tab/app (`LIVE_REFRESH_MS`). Waivers card shows "—" and "Could not be counted — see the server log" when `metrics.waiverMetricsAvailable === false` (`metricUncounted`).
 - **Data sources:** `fetchDashboardMetrics` → `GET /api/metrics/dashboard/{userId}?timeframe=…[&date_from&date_to][&location_id][&timezone]` (30 s timeout; `timezone` = device IANA zone only for `today`); `fetchAttendantMetrics` → `GET /api/metrics/attendant?timeframe=…&location_id=…`; bookings list via `src/lib/bookings/bookingListCache.ts` (`fullBookingList`; owned by the bookings baseline); Activity by Category via `fetchDayBookings`, `fetchAttractionPurchases`, `fetchEventPurchases` (`src/components/ui/CategoryActivityPanel.tsx`); concerns via `fetchCheckoutConcerns` / `fetchCheckoutConcernStats` (`src/components/ui/LocationConcernsPanel.tsx`); unread count via `useNotifications`.
-- **Validation & business rules:** BR-DASH-001 … BR-DASH-007.
+- **Validation & business rules:** BR-DASH-001 … BR-DASH-008.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/CompanyDashboard.tsx`, `ManagerDashboard.tsx`, `AttendantDashboard.tsx` — **Mobile adaptation** (one config-driven screen instead of three components; card lists, wording and cache semantics are documented in code as web ports; card-by-card parity Not assessed).
 - **Shared components & utilities:** `DashboardHeader`, `FilterPill`, `DateRangeSheet`, `BottomSheet`, `MetricCardsSkeleton`, `StatusBadge`, `CategoryActivityPanel`, `LocationConcernsPanel`; `src/lib/dashboard/{dashboardConfig,breakdowns,dashboardTimeframe,activityCategories,timeframeStore,metricCardStyle}.ts`; `src/services/metricsCacheService.ts`.
 - **Loading / empty / error / refresh:** skeleton grid on first/visible load; when a cold booking list is slow, other cards paint first and New Bookings shows "—"; error card only when nothing is on screen (a failed refresh keeps last-good data); "All cards hidden" empty state; pull-to-refresh bypasses the device cache (`force`). Hidden cards and grid layout are in-memory only (reset on remount). Timeframe persists per user in SecureStore (`dashboard_timeframe_<userId>`, `timeframeStore.ts`).
@@ -63,7 +73,13 @@
 # 3. Location & Activity tabs
 
 ## Location tab (location performance)
-- **Purpose:** Per-location performance table (bookings, tickets, events, waivers, revenue, utilization) with Top 3 by revenue.
+- **Purpose:** Per-location performance table (bookings, tickets, events, waivers, receipts by channel, utilization) with Top 3 by online revenue.
+- **Receipts (WS3, Web `47b70b1`):**
+  - Locations are ranked by `locationStats[].onlineRevenue`, with an unavailable figure last.
+  - Cards show Online Revenue (plus In-store on the Top 3), and the footer reads Online / In-store / Unclassified
+    (non-zero).
+  - The former Bookings / Tickets / Events revenue split is removed, as on Web.
+  - Missing figures show "—".
 - **Implementation status:** Implemented (company admin) · **Verification:** Source-verified
 
 | Route file | What the user does there |
@@ -324,10 +340,20 @@ Backend authorization for every `/api/users*` route (verified): route group `aut
 - **Source references:** `performance-analytics.tsx`; `src/components/analytics/{LocationManagerAnalytics,CompanyExportSheet,CustomerAnalyticsBlocks}.tsx`; `src/lib/analytics/performanceDisplay.ts`.
 
 ## Accounting Analytics
-- **Purpose:** Purchases made on the dates picked, by location.
-- **Implementation status:** Implemented · **Verification:** Source-verified (test: `src/lib/analytics/accountingScope.test.ts`)
+- **Purpose:** Daily receipts by channel, plus sales for the dates picked, by location.
+- **Implementation status:** Implemented · **Verification:** Source-verified. Tests: `src/lib/analytics/accountingScope.test.ts`, and `receipts.test.ts` (receipts mapping, signed money, request query, venue-day dates).
 - **Route:** `src/app/analytics-reports/accounting-analytics.tsx` — choose dates and view the report for the active location.
-- **Data sources:** `fetchAccountingReport` → GET `/api/accounting-analytics/report`. Summary-trend and export endpoints exist on the backend; Mobile use Not assessed.
+- **Daily Receipts (WS3, Web `47b70b1`; BR-ANALYTICS-006):**
+  - Payments and refunds by the business day they **post**, with the channel decided by the Backend.
+  - A "Receipts: By location / By item" switch sends `receipts_group_by`. It shares the report's dates, view,
+    category, location and stale-reply guard.
+  - Tiles show Online / In-Store / Unclassified (the last only when `has_unclassified`). Rows show label and type,
+    with a day total (when there is more than one day) and a grand total, all the server's.
+  - The section is hidden when the server sends no readable block.
+  - Summary tiles: Net Sales removed; "Customer Fees" and "Tax Charged" (split by fee-support charge type, WS4).
+  - The report opens on the **venue's** today (`America/Detroit`, `lib/analytics/reportDates.ts`), and the quick
+    picks count from it.
+- **Data sources:** `fetchAccountingReport` → GET `/api/accounting-analytics/report` (query built by `accountingReportQuery`). Summary-trend and export endpoints exist on the backend; Mobile use Not assessed.
 - **Backend scoping (verified):** `AccountingAnalyticsController` resolves locations: blank/"all" = every location in the caller's company; managers/attendants limited to their own location; a location in another company → 403.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/Analytics/AccountingAnalytics.tsx` — **Not assessed** in detail.
 

@@ -367,8 +367,8 @@ const BreakdownSection = ({
 );
 
 const formatSectionValue = (value: number, section: BreakdownSectionDef) =>
-  section.format === "currency"
-    ? formatMetricValue(value, "currency")
+  section.format === "currency" || section.format === "signedCurrency"
+    ? formatMetricValue(value, section.format)
     : value.toLocaleString("en-US");
 
 /**

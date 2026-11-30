@@ -208,7 +208,7 @@ export function venueNow(now: Date = new Date()): VenueNow {
  * today" comparisons that must not drift with the device's own time zone. Web
  * parity: `michiganToday()` (CalendarView.tsx / SpaceSchedule.tsx).
  */
-export function venueToday(): Date {
-  const { year, month, day } = venueNow();
+export function venueToday(now: Date = new Date()): Date {
+  const { year, month, day } = venueNow(now);
   return new Date(year, month - 1, day);
 }

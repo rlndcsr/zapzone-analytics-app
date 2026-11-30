@@ -50,7 +50,12 @@ export type DashboardTimeframe = {
 /** Scalar totals. Named fields document the API; the index signature keeps it open. */
 export type DashboardTotals = {
   totalBookings: number;
+  /** Paid on orders placed in the period (unchanged meaning; no longer shown on dashboards). */
   totalRevenue: number;
+  // Receipts by channel (Backend 2bbd0fa) arrive through the index signature below:
+  // `onlineRevenue`, `inStoreCollected`, `unclassifiedReceipts`, `receiptsTotal` — payments less
+  // refunds POSTED in the period, channel decided by the server. They are absent on an older
+  // server, so they are read through lib/analytics/receipts `receiptFigure` (unavailable, never 0).
   totalCustomers: number;
   newCustomers: number;
   returningCustomers: number;
@@ -90,6 +95,10 @@ export type LocationStat = {
   bookingRevenue: number;
   purchaseRevenue: number;
   eventPurchaseRevenue: number;
+  /** Receipts by channel for this location (Backend 2bbd0fa); absent on an older server. */
+  onlineRevenue?: number;
+  inStoreCollected?: number;
+  unclassifiedReceipts?: number;
   /** Waivers covering visits at this location in the timeframe. */
   waivers?: number;
   /** Of those, the completed (signed) ones. */

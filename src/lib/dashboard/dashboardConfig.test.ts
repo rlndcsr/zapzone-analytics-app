@@ -4,14 +4,16 @@ import { describe, it } from "node:test";
 import type { DashboardData } from "../../services/metricsService";
 import {
   cardSubtitle,
+  computeAvgBooking,
+  formatMetricValue,
   getCardInfo,
   getCardSections,
   getCardSubtitleFn,
   getDashboardConfig,
   METRIC_CARDS,
   newBookingBreakdowns,
+  resolveMetricValue,
   sectionShowsTotal,
-  sectionTotal,
   withDerivedMetrics,
 } from "./dashboardConfig.ts";
 
@@ -61,6 +63,30 @@ const data = (overrides: Partial<DashboardData> = {}): DashboardData =>
 const titles = (sections: { title: string }[] | null) =>
   (sections ?? []).map((s) => s.title);
 
+/** The same data, from a server that sends receipts by channel (Backend 2bbd0fa). */
+const receiptsData = (extra: Record<string, number> = {}): DashboardData => {
+  const d = data();
+  Object.assign(d.metrics as Record<string, unknown>, {
+    totalRevenue: 999, // a different figure; must never be shown as Online Revenue
+    onlineRevenue: 300,
+    inStoreCollected: -100,
+    unclassifiedReceipts: 0,
+    ...extra,
+  });
+  return d;
+};
+
+describe("signed money format (receipts only)", () => {
+  it("signs before the symbol; plain currency stays exactly as before", () => {
+    assert.equal(formatMetricValue(1234.5, "signedCurrency"), "$1,234.50");
+    assert.equal(formatMetricValue(-1234.5, "signedCurrency"), "-$1,234.50");
+    assert.equal(formatMetricValue(Number.NaN, "signedCurrency"), "—");
+    assert.equal(formatMetricValue(1234.5, "currency"), "$1,234.50");
+    assert.equal(formatMetricValue(0, "currency"), "$0.00");
+    assert.equal(formatMetricValue(42, "number"), "42");
+  });
+});
+
 describe("manager dashboard", () => {
   it("carries the seven web cards, Waivers last", () => {
     assert.deepEqual(manager.cards, [
@@ -98,23 +124,35 @@ describe("manager dashboard", () => {
     );
   });
 
-  it("opens revenue into where it came from, then tickets sold; empty blocks drop", () => {
-    const sections = getCardSections(manager, METRIC_CARDS.revenue, data());
+  it("opens Online Revenue into receipts by channel, then tickets sold; empty blocks drop", () => {
+    const sections = getCardSections(manager, METRIC_CARDS.revenue, receiptsData());
     assert.deepEqual(titles(sections), [
-      "Where it came from",
+      "Receipts by channel",
       "Attraction tickets sold",
     ]);
     const money = sections![0];
-    assert.equal(money.format, "currency");
-    assert.equal(money.totalLabel, "Collected");
-    assert.equal(sectionTotal(money), 400);
+    assert.equal(money.format, "signedCurrency");
+    // the server's figures, signed; zero channels drop; no total row is added up on the device
+    assert.equal(sectionShowsTotal(money), false);
     assert.deepEqual(
-      money.items.map((i) => [i.label, i.percentage]),
+      money.items.map((i) => [i.label, i.count, i.percentage]),
       [
-        ["Package bookings", 75],
-        ["Attraction tickets", 25],
+        ["Online revenue", 300, 75],
+        ["In-store collected", -100, 25],
       ],
     );
+  });
+
+  it("shows the server's onlineRevenue, never totalRevenue, and — when it is missing", () => {
+    const card = METRIC_CARDS.revenue;
+    assert.equal(card.title, "Online Revenue");
+    assert.equal(card.valueField, "onlineRevenue");
+    assert.equal("fallbackField" in card, false); // no stand-in figure
+    assert.equal(resolveMetricValue(receiptsData().metrics, card), 300);
+    // an older server: no onlineRevenue — unavailable, not totalRevenue and not 0
+    assert.equal(resolveMetricValue(data().metrics, card), null);
+    assert.equal(formatMetricValue(-12.5, card.format), "-$12.50");
+    assert.equal(formatMetricValue(0, card.format), "$0.00");
   });
 
   it("splits Confirmed by how far along, without the pending share", () => {
@@ -165,16 +203,27 @@ describe("manager dashboard", () => {
 });
 
 describe("attendant dashboard", () => {
-  it("opens revenue into where it came from only", () => {
+  it("opens Online Revenue into receipts by channel only", () => {
     assert.deepEqual(
-      titles(getCardSections(attendant, METRIC_CARDS.revenue, data())),
-      ["Where it came from"],
+      titles(getCardSections(attendant, METRIC_CARDS.revenue, receiptsData())),
+      ["Receipts by channel"],
     );
   });
 
-  it("shows the revenue split, not bookings-only, under Total Revenue", () => {
+  it("shows in-store (and unclassified only when it holds something) under Online Revenue", () => {
     const fn = getCardSubtitleFn(attendant, METRIC_CARDS.revenue);
-    assert.equal(fn?.(data().metrics), "Bkgs: $300 • Tix: $100");
+    assert.equal(fn?.(receiptsData().metrics), "In-store: -$100.00");
+    assert.equal(
+      fn?.(receiptsData({ unclassifiedReceipts: 25.5 }).metrics),
+      "In-store: -$100.00 • Unclassified: $25.50",
+    );
+    // a missing in-store figure is unavailable, not $0.00
+    assert.equal(fn?.(data().metrics), "In-store: —");
+  });
+
+  it("keeps Avg Booking on booking revenue, untouched by the receipts change", () => {
+    // bookingRevenue 300 / 10 bookings — online revenue and totalRevenue play no part
+    assert.equal(computeAvgBooking(receiptsData({ onlineRevenue: -5000 }).metrics), 30);
   });
 
   it("counts tickets and their takings under Ticket Sales", () => {
