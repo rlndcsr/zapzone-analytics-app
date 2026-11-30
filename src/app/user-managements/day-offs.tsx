@@ -16,10 +16,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BottomSheet } from "../../components/ui/BottomSheet";
 import { DatePickerSheet } from "../../components/ui/DatePickerSheet";
-import { FilterPill, PillSegment } from "../../components/ui/FilterPill";
 import { SelectField, type SelectOption } from "../../components/ui/FormControls";
 import { Pagination } from "../../components/ui/Pagination";
 import { TimePickerSheet } from "../../components/ui/TimePickerSheet";
+import { ViewToggle, type ViewMode } from "../../components/ui/ViewToggle";
+import {
+  DayOffCard,
+  DayOffsTable,
+  type DayOffRowActions,
+} from "../../components/dayOffs/DayOffBlocks";
 import { DayOffHistoryList } from "../../components/dayOffs/DayOffHistoryList";
 import {
   describeBlockedPeriod,
@@ -52,14 +57,6 @@ import {
 
 const PRIMARY = "#0644C7";
 
-const CARD_SHADOW = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 2 },
-  shadowOpacity: 0.05,
-  shadowRadius: 8,
-  elevation: 2,
-} as const;
-
 const PER_PAGE_OPTIONS = [5, 10, 25, 50];
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
@@ -76,13 +73,13 @@ type SortBy = "date" | "created_at";
 type SortOrder = "asc" | "desc";
 
 const DATE_RANGE_OPTIONS: { label: string; value: DateRange }[] = [
-  { label: "Upcoming Only", value: "upcoming" },
-  { label: "All Dates", value: "all" },
+  { label: "Upcoming only", value: "upcoming" },
+  { label: "All dates", value: "all" },
 ];
 const TYPE_OPTIONS: { label: string; value: TypeFilter }[] = [
-  { label: "All Types", value: "all" },
-  { label: "Recurring Only", value: "recurring" },
-  { label: "One-time Only", value: "one-time" },
+  { label: "All", value: "all" },
+  { label: "Every year", value: "recurring" },
+  { label: "One time", value: "one-time" },
 ];
 const SORT_BY_OPTIONS: { label: string; value: SortBy }[] = [
   { label: "Date", value: "date" },
@@ -609,175 +606,6 @@ function ScopeGrid({
   );
 }
 
-const DayOffCard = ({
-  dayOff,
-  showLocation,
-  canManage,
-  selectionMode,
-  selected,
-  onEdit,
-  onDelete,
-  onHistory,
-  onToggleSelect,
-}: {
-  dayOff: DayOff;
-  showLocation: boolean;
-  canManage: boolean;
-  selectionMode: boolean;
-  selected: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-  onHistory: () => void;
-  onToggleSelect: () => void;
-}) => (
-  <Pressable
-    onPress={selectionMode ? onToggleSelect : undefined}
-    className={`bg-white dark:bg-neutral-900 rounded-2xl p-4 mb-3 shadow-sm ${
-      selectionMode && selected
-        ? "border-2 border-[#0644C7]"
-        : "border-2 border-transparent"
-    }`}
-    style={CARD_SHADOW}
-  >
-    <View className="flex-row items-start justify-between">
-      <View className="flex-row items-center gap-2.5 flex-1">
-        <View
-          className={`w-9 h-9 rounded-xl items-center justify-center ${
-            selectionMode
-              ? selected
-                ? "bg-[#0644C7]"
-                : "bg-gray-100 dark:bg-neutral-800"
-              : "bg-blue-50 dark:bg-blue-900/20"
-          }`}
-        >
-          <Feather
-            name={
-              selectionMode
-                ? selected
-                  ? "check"
-                  : "square"
-                : "calendar"
-            }
-            size={18}
-            color={selectionMode && selected ? "#FFFFFF" : PRIMARY}
-          />
-        </View>
-        <Text
-          className="text-base font-bold text-gray-900 dark:text-white flex-1"
-          numberOfLines={1}
-        >
-          {prettyDate(dayOff.date)}
-        </Text>
-      </View>
-      {canManage && !selectionMode && (
-        <View className="flex-row items-center gap-1">
-          <Pressable
-            onPress={onHistory}
-            hitSlop={8}
-            className="p-2 rounded-full active:bg-gray-100 dark:active:bg-neutral-800"
-            accessibilityLabel="Block history"
-          >
-            <Feather name="clock" size={16} color="#6B7280" />
-          </Pressable>
-          <Pressable
-            onPress={onEdit}
-            hitSlop={8}
-            className="p-2 rounded-full active:bg-gray-100 dark:active:bg-neutral-800"
-            accessibilityLabel="Edit day off"
-          >
-            <Feather name="edit-2" size={16} color="#6B7280" />
-          </Pressable>
-          <Pressable
-            onPress={onDelete}
-            hitSlop={8}
-            className="p-2 rounded-full active:bg-red-50 dark:active:bg-red-900/20"
-            accessibilityLabel="Delete day off"
-          >
-            <Feather name="trash-2" size={16} color="#EF4444" />
-          </Pressable>
-        </View>
-      )}
-    </View>
-
-    <Text
-      className={`mt-2 text-sm ${
-        dayOff.groupName
-          ? "font-semibold text-gray-900 dark:text-white"
-          : "italic text-gray-400 dark:text-gray-500"
-      }`}
-      numberOfLines={2}
-    >
-      {dayOff.groupName ?? "No group or event name"}
-    </Text>
-
-    <View className="flex-row items-center flex-wrap gap-1.5 mt-3">
-      <View
-        className={`px-2 py-1 rounded-full ${
-          dayOff.isLocationWide
-            ? "bg-rose-100 dark:bg-rose-900/30"
-            : "bg-indigo-100 dark:bg-indigo-900/30"
-        }`}
-      >
-        <View className="flex-row items-center gap-1">
-          <Feather
-            name={dayOff.isLocationWide ? "lock" : "layers"}
-            size={10}
-            color={dayOff.isLocationWide ? "#E11D48" : "#6366F1"}
-          />
-          <Text
-            className={`text-[10px] font-semibold ${
-              dayOff.isLocationWide
-                ? "text-rose-700 dark:text-rose-400"
-                : "text-indigo-700 dark:text-indigo-400"
-            }`}
-          >
-            {dayOff.scopeLabel}
-          </Text>
-        </View>
-      </View>
-      <View className="px-2 py-1 rounded-full bg-gray-100 dark:bg-neutral-800">
-        <Text className="text-[10px] font-medium text-gray-600 dark:text-gray-300">
-          {dayOff.durationLabel}
-        </Text>
-      </View>
-      {dayOff.isRecurring && (
-        <View className="px-2 py-1 rounded-full bg-amber-100 dark:bg-amber-900/30">
-          <Text className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
-            Recurring
-          </Text>
-        </View>
-      )}
-    </View>
-
-    {(!!dayOff.reason || (showLocation && !!dayOff.locationName)) && (
-      <View className="mt-3 pt-3 border-t border-gray-100 dark:border-neutral-800">
-        {!!dayOff.reason && (
-          <Text className="text-sm text-gray-700 dark:text-gray-200">
-            {dayOff.reason}
-          </Text>
-        )}
-        {showLocation && !!dayOff.locationName && (
-          <View className="flex-row items-center gap-1.5 mt-1">
-            <Feather name="map-pin" size={12} color="#9CA3AF" />
-            <Text className="text-xs text-gray-500 dark:text-gray-400" numberOfLines={1}>
-              {dayOff.locationName}
-            </Text>
-          </View>
-        )}
-      </View>
-    )}
-    <View className="flex-row items-center gap-1.5 mt-2">
-      <Feather name="user" size={12} color="#9CA3AF" />
-      <Text className="flex-1 text-xs text-gray-500 dark:text-gray-400" numberOfLines={1}>
-        Set by {dayOff.setByName ?? "not recorded"}
-        {dayOff.lastChangedByName && dayOff.lastChangedByName !== dayOff.setByName
-          ? ` · changed by ${dayOff.lastChangedByName}`
-          : ""}
-      </Text>
-    </View>
-  </Pressable>
-);
-
 /* --------------------------------------------------------------- form types -- */
 
 /** The four selectable resource kinds, keyed the same way in state and payload. */
@@ -809,9 +637,12 @@ type FormState = {
   selection: SelectionState;
   /** The block being edited, for the older-format and mixed-scope notices. */
   source: DayOff | null;
+  /** Web "Copy to another date": a new block pre-filled from another one. */
+  copy: boolean;
 };
 
 const emptyForm = (locationId: number | null): FormState => ({
+  copy: false,
   id: null,
   date: "",
   reason: "",
@@ -897,6 +728,11 @@ const DayOffs = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [form, setForm] = useState<FormState>(() => emptyForm(ownLocationId));
   const [saving, setSaving] = useState(false);
+
+  // Web page tabs: the blocks list, or every block's change history.
+  const [tab, setTab] = useState<"blocks" | "history">("blocks");
+  // Cards first, as on the web page; the toggle is the shared Table / Cards one.
+  const [viewMode, setViewMode] = useState<ViewMode>("cards");
 
   // Selection mode
   const [selectionMode, setSelectionMode] = useState(false);
@@ -998,13 +834,18 @@ const DayOffs = () => {
     setSheet("form");
   }, [isCompanyAdmin, ownLocationId, locationFilter, locations]);
 
-  const openEdit = useCallback((d: DayOff) => {
+  /**
+   * Edit fills the form from the block; Copy (web "Copy to another date") fills
+   * it the same way but as a new block with no date, so it saves as a create.
+   */
+  const openFromBlock = useCallback((d: DayOff, copy: boolean) => {
     // An older closed-hours block has to be re-chosen as a full day or one window (web form).
     const windowChoice: WindowChoice | null =
       d.blockType === "legacy_closure" ? null : d.blockType;
     setForm({
-      id: d.id,
-      date: d.date || ymd(new Date()),
+      id: copy ? null : d.id,
+      copy,
+      date: copy ? "" : d.date || ymd(new Date()),
       reason: d.reason ?? "",
       groupName: d.groupName ?? "",
       locationId: d.locationId,
@@ -1014,7 +855,8 @@ const DayOffs = () => {
       closesAt: d.closesAt ?? "",
       // A block that covered more than one kind keeps only the kind chosen now.
       scope: d.scope === "mixed" ? null : d.scope,
-      source: d,
+      // The edit-only notices (older format, mixed scope, set by) read `source`.
+      source: copy ? null : d,
       selection: {
         packages: new Set(d.packageIds),
         rooms: new Set(d.roomIds),
@@ -1025,15 +867,18 @@ const DayOffs = () => {
     setSheet("form");
   }, []);
 
+  const openEdit = useCallback((d: DayOff) => openFromBlock(d, false), [openFromBlock]);
+  const openCopy = useCallback((d: DayOff) => openFromBlock(d, true), [openFromBlock]);
+
   const confirmDelete = useCallback(
     (d: DayOff) => {
       Alert.alert(
-        "Delete day off",
-        `Remove the block on ${prettyDate(d.date)}?`,
+        "Remove block",
+        `Remove the block on ${prettyDate(d.date)}${d.groupName ? ` for ${d.groupName}` : ""}? Online booking reopens for that time. The removal is recorded permanently.`,
         [
           { text: "Cancel", style: "cancel" },
           {
-            text: "Delete",
+            text: "Remove",
             style: "destructive",
             onPress: async () => {
               try {
@@ -1083,6 +928,19 @@ const DayOffs = () => {
     }
   }, [form, saving, refetch]);
 
+  const rowActions = useMemo<DayOffRowActions>(
+    () => ({
+      onEdit: openEdit,
+      onCopy: openCopy,
+      onHistory: (d) => {
+        setHistoryFor(d);
+        setSheet("history");
+      },
+      onDelete: confirmDelete,
+    }),
+    [openEdit, openCopy, confirmDelete],
+  );
+
   /* ---- selection mode ---- */
 
   const toggleSelectionMode = useCallback(() => {
@@ -1110,12 +968,12 @@ const DayOffs = () => {
     if (selectedIds.size === 0) return;
     const ids = [...selectedIds];
     Alert.alert(
-      "Delete day offs",
-      `Delete ${ids.length} day off${ids.length === 1 ? "" : "s"}? This cannot be undone.`,
+      "Remove blocks",
+      `Remove ${ids.length} block${ids.length === 1 ? "" : "s"}? Each removal is recorded permanently.`,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Delete",
+          text: "Remove",
           style: "destructive",
           onPress: async () => {
             try {
@@ -1386,273 +1244,328 @@ const DayOffs = () => {
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header */}
-      <View className="bg-white dark:bg-neutral-900 pt-12 pb-5 px-5 w-full relative overflow-hidden z-10 border-b border-gray-100 dark:border-neutral-800">
-        <View className="flex-row items-center justify-between relative z-10">
+      {/* Header — back, title, and the primary Add action (Manage Attractions layout). */}
+      <View className="bg-white dark:bg-neutral-900 pt-12 pb-3 px-4 w-full z-10 border-b border-gray-100 dark:border-neutral-800">
+        <View className="flex-row items-center gap-3">
           <Pressable
             onPress={() => router.back()}
-            className="bg-gray-100 dark:bg-neutral-800 p-2 rounded-full"
+            className="w-9 h-9 items-center justify-center bg-gray-100 dark:bg-neutral-800 rounded-full active:opacity-70"
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
             <Feather name="chevron-left" size={20} color={headerIcon} />
           </Pressable>
-          <Text className="text-gray-900 dark:text-white text-lg font-bold">
-            Day Offs
+          <Text
+            numberOfLines={1}
+            className="flex-1 text-gray-900 dark:text-white text-lg font-semibold"
+          >
+            Days Off & Availability
           </Text>
-          <View style={{ width: 36 }} />
+          {canManage && (
+            <Pressable
+              onPress={openCreate}
+              className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
+              accessibilityRole="button"
+              accessibilityLabel="Add block"
+            >
+              <Feather name="plus" size={16} color="#FFFFFF" />
+              <Text className="text-sm font-semibold text-white">Add block</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
       <ScrollView
         className="flex-1"
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={PRIMARY}
-            colors={[PRIMARY]}
-            progressBackgroundColor="#FFFFFF"
-          />
+          tab === "blocks" ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={PRIMARY}
+              colors={[PRIMARY]}
+              progressBackgroundColor="#FFFFFF"
+            />
+          ) : undefined
         }
       >
-        <View className="px-5">
-          {/* Intro */}
-          <View className="bg-white dark:bg-neutral-900 rounded-2xl p-5 mt-6 mb-5 shadow-sm">
-            <Text className="text-lg font-bold text-gray-900 dark:text-white">
-              Day Offs
-            </Text>
-            <Text className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              Manage blocked dates and holidays for your locations
-            </Text>
-          </View>
+        <View className="px-4 mt-4">
+          <Text className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+            Block the location, birthday packages, rooms or attractions for a day or outside set hours.
+          </Text>
 
-          {/* Top actions — Select, Bulk Add, Add Day Off (mirrors the web toolbar) */}
+          {/* Secondary actions — Select and Several dates (web toolbar). */}
           {canManage && (
-            <View className="mb-5">
-              <View className="flex-row gap-3 mb-3">
-                {dayOffs.length > 0 && (
-                  <Pressable
-                    onPress={toggleSelectionMode}
-                    className={`flex-1 h-12 rounded-xl items-center justify-center flex-row gap-2 border ${
-                      selectionMode
-                        ? "border-[#0644C7] bg-blue-50 dark:bg-blue-900/20"
-                        : "border-gray-200 dark:border-neutral-700"
+            <View className="flex-row gap-2 mb-4">
+              {tab === "blocks" && dayOffs.length > 0 && (
+                <Pressable
+                  onPress={toggleSelectionMode}
+                  className={`flex-1 h-11 rounded-xl items-center justify-center flex-row gap-2 border active:opacity-70 ${
+                    selectionMode
+                      ? "border-[#0644C7]/40 bg-blue-50 dark:bg-blue-900/30"
+                      : "border-gray-200 dark:border-neutral-800 bg-white dark:bg-neutral-900"
+                  }`}
+                  accessibilityRole="button"
+                >
+                  <Feather name={selectionMode ? "x" : "check-square"} size={16} color={PRIMARY} />
+                  <Text numberOfLines={1} className="text-gray-700 dark:text-gray-200 font-semibold text-sm">
+                    {selectionMode ? "Cancel" : "Select"}
+                  </Text>
+                </Pressable>
+              )}
+              <Pressable
+                onPress={openBulk}
+                className="flex-1 h-11 rounded-xl items-center justify-center flex-row gap-2 border border-gray-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 active:opacity-70"
+                accessibilityRole="button"
+              >
+                <Feather name="calendar" size={16} color={PRIMARY} />
+                <Text numberOfLines={1} className="text-gray-700 dark:text-gray-200 font-semibold text-sm">
+                  Several dates
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {/* Tabs — Blocks / Change history (web segmented tabs). */}
+          <View className="flex-row self-start bg-gray-100 dark:bg-neutral-800 rounded-xl p-1 mb-4">
+            {(
+              [
+                { key: "blocks", label: "Blocks" },
+                { key: "history", label: "Change history" },
+              ] as const
+            ).map((t) => {
+              const active = tab === t.key;
+              return (
+                <Pressable
+                  key={t.key}
+                  onPress={() => {
+                    setTab(t.key);
+                    if (t.key === "history") {
+                      setSelectionMode(false);
+                      setSelectedIds(new Set());
+                    }
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  className={`px-3.5 py-1.5 rounded-lg ${active ? "bg-white dark:bg-neutral-700" : ""}`}
+                >
+                  <Text
+                    className={`text-sm font-medium ${
+                      active ? "text-gray-900 dark:text-white" : "text-gray-600 dark:text-gray-400"
                     }`}
                   >
-                    <Feather
-                      name={selectionMode ? "x" : "check-square"}
-                      size={16}
-                      color={PRIMARY}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      className="text-gray-700 dark:text-gray-200 font-semibold text-sm"
-                    >
-                      {selectionMode ? "Cancel" : "Select"}
-                    </Text>
-                  </Pressable>
-                )}
-                <Pressable
-                  onPress={openBulk}
-                  className="flex-1 h-12 rounded-xl items-center justify-center flex-row gap-2 border border-gray-200 dark:border-neutral-700"
-                >
-                  <Feather name="calendar" size={16} color={PRIMARY} />
-                  <Text
-                    numberOfLines={1}
-                    className="text-gray-700 dark:text-gray-200 font-semibold text-sm"
-                  >
-                    Bulk Add
+                    {t.label}
                   </Text>
                 </Pressable>
-                <Pressable
-                  onPress={() => {
-                    setHistoryFor(null);
-                    setSheet("history");
-                  }}
-                  className="flex-1 h-12 rounded-xl items-center justify-center flex-row gap-2 border border-gray-200 dark:border-neutral-700"
-                  accessibilityRole="button"
-                  accessibilityLabel="Change history"
-                >
-                  <Feather name="clock" size={16} color={PRIMARY} />
-                  <Text
-                    numberOfLines={1}
-                    className="text-gray-700 dark:text-gray-200 font-semibold text-sm"
-                  >
-                    History
-                  </Text>
-                </Pressable>
-              </View>
-              <Pressable
-                onPress={openCreate}
-                className="h-12 rounded-xl items-center justify-center flex-row gap-2 bg-[#0644C7]"
-                accessibilityRole="button"
-                accessibilityLabel="Add Day Off"
-              >
-                <Feather name="plus" size={18} color="#FFFFFF" />
-                <Text
-                  numberOfLines={1}
-                  className="text-white font-semibold text-base"
-                >
-                  Add Day Off
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* Error state */}
-          {!loading && error && (
-            <View className="bg-red-50 border border-red-100 rounded-2xl p-5 mb-5">
-              <Text className="text-red-600 font-semibold">Something went wrong</Text>
-              <Text className="text-red-500 text-sm mt-1">{error}</Text>
-            </View>
-          )}
-
-          {/* Search */}
-          <View className="flex-row items-center gap-2 bg-white dark:bg-neutral-900 px-4 py-3 rounded-xl border border-gray-100 dark:border-neutral-800 mb-3">
-            <Feather name="search" size={16} color="#9CA3AF" />
-            <TextInput
-              value={search}
-              onChangeText={setSearch}
-              placeholder="Search by date or reason..."
-              placeholderTextColor="#9CA3AF"
-              className="flex-1 text-sm text-gray-900 dark:text-white"
-            />
-            {search.length > 0 && (
-              <Pressable onPress={() => setSearch("")} hitSlop={8}>
-                <Feather name="x" size={16} color="#9CA3AF" />
-              </Pressable>
-            )}
+              );
+            })}
           </View>
 
-          {/* Filters — one pill opening the full panel (same as the catalog
-              screens); every filter lives inside the sheet. */}
-          <FilterPill>
-            <PillSegment
-              label={
-                activeFilterCount > 0
-                  ? `Filters (${activeFilterCount})`
-                  : "Filters"
-              }
-              active={sheet === "filters" || activeFilterCount > 0}
-              onPress={() => setSheet("filters")}
-              renderIcon={(c) => <Feather name="sliders" size={15} color={c} />}
-            />
-          </FilterPill>
-
-          {/* Selection bulk-action bar */}
-          {selectionMode && dayOffs.length > 0 && (
-            <View
-              className="flex-row items-center justify-between bg-white dark:bg-neutral-900 rounded-xl px-4 py-3 border border-gray-100 dark:border-neutral-800 mb-4"
-              style={CARD_SHADOW}
-            >
-              <Pressable
-                onPress={toggleSelectAll}
-                className="flex-row items-center gap-2"
-                hitSlop={8}
-              >
-                <Feather
-                  name={allSelected ? "check-square" : "square"}
-                  size={18}
-                  color={PRIMARY}
-                />
-                <Text className="text-sm font-medium text-gray-700 dark:text-gray-200">
-                  Select All
-                </Text>
-              </Pressable>
-              <Text className="text-xs text-gray-500 dark:text-gray-400">
-                {selectedIds.size} selected
-              </Text>
-              <Pressable
-                onPress={confirmBulkDelete}
-                disabled={selectedIds.size === 0}
-                className={`flex-row items-center gap-1.5 px-3 py-2 rounded-lg ${
-                  selectedIds.size === 0
-                    ? "opacity-40"
-                    : "bg-red-50 dark:bg-red-900/20"
-                }`}
-              >
-                <Feather name="trash-2" size={15} color="#EF4444" />
-                <Text className="text-sm font-semibold text-red-600">
-                  Delete {selectedIds.size}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-
-          {/* List header */}
-          {!loading && !error && !selectionMode && (
-            <View className="flex-row items-center gap-2 mb-4">
-              <Text
-                numberOfLines={1}
-                className="shrink text-lg font-bold text-gray-900 dark:text-white"
-              >
-                Day Offs
-              </Text>
-              <View className="shrink-0 bg-gray-100 dark:bg-neutral-800 px-2.5 py-0.5 rounded-full">
-                <Text className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                  {total}
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* List / states */}
-          {loading ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-10 items-center shadow-sm">
-              <ActivityIndicator color={PRIMARY} />
-            </View>
-          ) : !error && dayOffs.length === 0 ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-8 items-center shadow-sm">
-              <View className="w-16 h-16 rounded-full bg-gray-100 dark:bg-neutral-800 items-center justify-center mb-3">
-                <Feather name="calendar" size={26} color="#9CA3AF" />
-              </View>
-              <Text className="text-gray-700 dark:text-gray-200 font-semibold text-lg">
-                No Day Offs found
-              </Text>
-              <Text className="text-gray-400 dark:text-gray-500 text-sm text-center mt-1 max-w-xs">
-                {hasActiveFilters
-                  ? "No day offs match your search criteria. Try adjusting your filters."
-                  : canManage
-                    ? "Get started by adding blocked dates or holidays for your location."
-                    : "There are no blocked dates for your location yet."}
-              </Text>
+          {tab === "history" ? (
+            <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 p-4">
+              <DayOffHistoryList
+                locationId={isCompanyAdmin ? locationFilter : null}
+                showLocation={isCompanyAdmin}
+              />
             </View>
           ) : (
-            !error && (
-              <>
-                {dayOffs.map((d) => (
-                  <DayOffCard
-                    key={d.id}
-                    dayOff={d}
-                    showLocation={isCompanyAdmin}
-                    canManage={canManage}
-                    selectionMode={selectionMode}
-                    selected={selectedIds.has(d.id)}
-                    onEdit={() => openEdit(d)}
-                    onHistory={() => {
-                      setHistoryFor(d);
-                      setSheet("history");
-                    }}
-                    onDelete={() => confirmDelete(d)}
-                    onToggleSelect={() => toggleSelect(d.id)}
+            <>
+              {/* Search + Filters (Manage Attractions layout) */}
+              <View className="flex-row items-center gap-2 mb-3">
+                <View className="flex-1 flex-row items-center gap-2 h-11 px-3.5 rounded-xl bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800">
+                  <Feather name="search" size={16} color="#9CA3AF" />
+                  <TextInput
+                    value={search}
+                    onChangeText={setSearch}
+                    placeholder="Search group, event or reason…"
+                    placeholderTextColor="#9CA3AF"
+                    returnKeyType="search"
+                    className="flex-1 text-sm text-gray-900 dark:text-white"
                   />
-                ))}
+                  {search.length > 0 && (
+                    <Pressable
+                      onPress={() => setSearch("")}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search"
+                    >
+                      <Feather name="x-circle" size={16} color="#9CA3AF" />
+                    </Pressable>
+                  )}
+                </View>
+                <Pressable
+                  onPress={() => setSheet("filters")}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    activeFilterCount > 0 ? `Filters, ${activeFilterCount} applied` : "Filters"
+                  }
+                  className={`flex-row items-center gap-1.5 h-11 px-3.5 rounded-xl border active:opacity-70 ${
+                    activeFilterCount > 0
+                      ? "bg-blue-50 dark:bg-blue-900/30 border-[#0644C7]/40"
+                      : "bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-800"
+                  }`}
+                >
+                  <Feather name="sliders" size={15} color={activeFilterCount > 0 ? PRIMARY : "#6B7280"} />
+                  <Text
+                    className={`text-sm font-medium ${
+                      activeFilterCount > 0
+                        ? "text-[#0644C7] dark:text-blue-300"
+                        : "text-gray-700 dark:text-gray-200"
+                    }`}
+                  >
+                    Filters
+                  </Text>
+                  {activeFilterCount > 0 && (
+                    <View className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#0644C7] items-center justify-center">
+                      <Text className="text-[10px] font-bold text-white">{activeFilterCount}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              </View>
 
-                {!selectionMode && (
-                  <Pagination
-                    page={page}
-                    perPage={perPage}
-                    total={total}
-                    options={PER_PAGE_OPTIONS}
-                    onPageChange={setPage}
-                    onPerPageChange={setPerPage}
-                  />
-                )}
-              </>
-            )
+              {/* Applied-filters hint with a one-tap reset. */}
+              {activeFilterCount > 0 && (
+                <View className="flex-row items-center justify-between mb-3 -mt-1">
+                  <Text className="text-xs text-gray-500 dark:text-gray-400">
+                    {activeFilterCount} {activeFilterCount === 1 ? "filter" : "filters"} applied
+                  </Text>
+                  <Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button">
+                    <Text className="text-xs font-semibold text-[#0644C7] dark:text-blue-300">
+                      Clear all
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* Error state */}
+              {!loading && error && (
+                <View className="flex-row gap-3 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/40 rounded-2xl p-4 mb-4">
+                  <Feather name="alert-circle" size={18} color="#DC2626" />
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-red-700 dark:text-red-400">
+                      Could not load blocked dates
+                    </Text>
+                    <Text className="text-sm text-red-600/90 dark:text-red-400/80 mt-0.5">{error}</Text>
+                    <Pressable
+                      onPress={onRefresh}
+                      className="self-start mt-2.5 px-3 py-1.5 rounded-lg bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-900/50 active:opacity-70"
+                      accessibilityRole="button"
+                    >
+                      <Text className="text-xs font-semibold text-red-700 dark:text-red-400">Try again</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+
+              {/* Selection bar — select all on this page, count, remove. */}
+              {selectionMode && dayOffs.length > 0 && (
+                <View className="flex-row items-center justify-between bg-blue-50 dark:bg-blue-900/20 rounded-xl px-4 py-3 border border-blue-200 dark:border-blue-900/40 mb-3">
+                  <Pressable onPress={toggleSelectAll} className="flex-row items-center gap-2" hitSlop={8}>
+                    <Feather name={allSelected ? "check-square" : "square"} size={18} color={PRIMARY} />
+                    <Text className="text-sm font-medium text-gray-700 dark:text-gray-200">
+                      Select all on this page
+                    </Text>
+                  </Pressable>
+                  <Text className="text-xs text-gray-600 dark:text-gray-400">{selectedIds.size} selected</Text>
+                  <Pressable
+                    onPress={confirmBulkDelete}
+                    disabled={selectedIds.size === 0}
+                    className={`flex-row items-center gap-1.5 px-3 py-2 rounded-lg ${
+                      selectedIds.size === 0 ? "opacity-40" : "bg-red-50 dark:bg-red-900/20"
+                    }`}
+                  >
+                    <Feather name="trash-2" size={15} color="#EF4444" />
+                    <Text className="text-sm font-semibold text-red-600">Remove {selectedIds.size}</Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* List header — "N blocks" and the Table / Cards toggle. */}
+              {!loading && !error && (
+                <View className="flex-row items-center justify-between gap-2 mb-3">
+                  <Text className="text-sm text-gray-500 dark:text-gray-400">
+                    {total} block{total === 1 ? "" : "s"}
+                  </Text>
+                  <ViewToggle mode={viewMode} onChange={setViewMode} />
+                </View>
+              )}
+
+              {/* List / states */}
+              {loading ? (
+                <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 p-10 items-center">
+                  <ActivityIndicator color={PRIMARY} />
+                </View>
+              ) : !error && dayOffs.length === 0 ? (
+                <View className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200 dark:border-neutral-800 px-6 py-10 items-center">
+                  <View className="w-12 h-12 rounded-full bg-blue-50 dark:bg-blue-900/30 items-center justify-center mb-3">
+                    <Feather name="calendar" size={20} color={PRIMARY} />
+                  </View>
+                  <Text className="text-base font-semibold text-gray-900 dark:text-white">
+                    No blocked dates
+                  </Text>
+                  <Text className="text-sm text-gray-500 dark:text-gray-400 text-center mt-1 max-w-xs">
+                    {hasActiveFilters
+                      ? "Nothing matches these filters."
+                      : "Block a date for a private group, a holiday, maintenance or shorter hours."}
+                  </Text>
+                  {canManage && (
+                    <Pressable
+                      onPress={openCreate}
+                      className="flex-row items-center gap-1.5 mt-4 px-4 py-2.5 rounded-xl bg-[#0644C7] active:opacity-90"
+                      accessibilityRole="button"
+                    >
+                      <Feather name="plus" size={15} color="#FFFFFF" />
+                      <Text className="text-sm font-semibold text-white">Add block</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ) : (
+                !error && (
+                  <>
+                    {/* Both layouts render the same page of blocks; switching never refetches. */}
+                    {viewMode === "table" ? (
+                      <DayOffsTable
+                        blocks={dayOffs}
+                        showLocation={isCompanyAdmin}
+                        canManage={canManage}
+                        selectionMode={selectionMode}
+                        selectedIds={selectedIds}
+                        actions={rowActions}
+                        onToggleRow={toggleSelect}
+                        onToggleAll={toggleSelectAll}
+                      />
+                    ) : (
+                      dayOffs.map((d) => (
+                        <DayOffCard
+                          key={d.id}
+                          block={d}
+                          showLocation={isCompanyAdmin}
+                          canManage={canManage}
+                          selectionMode={selectionMode}
+                          selected={selectedIds.has(d.id)}
+                          actions={rowActions}
+                          onToggleSelect={() => toggleSelect(d.id)}
+                        />
+                      ))
+                    )}
+
+                    {!selectionMode && (
+                      <Pagination
+                        page={page}
+                        perPage={perPage}
+                        total={total}
+                        options={PER_PAGE_OPTIONS}
+                        onPageChange={setPage}
+                        onPerPageChange={setPerPage}
+                      />
+                    )}
+                  </>
+                )
+              )}
+            </>
           )}
         </View>
       </ScrollView>
@@ -1680,13 +1593,13 @@ const DayOffs = () => {
               />
             )}
             <SelectField
-              label="Date Range"
+              label="Dates"
               value={dateRange}
               options={DATE_RANGE_OPTIONS as SelectOption[]}
               onSelect={(v) => setDateRange(String(v) as DateRange)}
             />
             <SelectField
-              label="Type"
+              label="Repeats"
               value={typeFilter}
               options={TYPE_OPTIONS as SelectOption[]}
               onSelect={(v) => setTypeFilter(String(v) as TypeFilter)}
@@ -1729,7 +1642,7 @@ const DayOffs = () => {
       <BottomSheet
         visible={sheet === "form"}
         onClose={() => (saving ? undefined : setSheet(null))}
-        title={form.id != null ? "Edit Day Off" : "Add Day Off"}
+        title={form.id != null ? "Edit block" : form.copy ? "Copy block" : "Add a block"}
       >
         <ScrollView className="px-5 pb-8" showsVerticalScrollIndicator={false}>
           {/* Location (company admin) — inline card grid, as on the web */}
@@ -1914,7 +1827,7 @@ const DayOffs = () => {
       <BottomSheet
         visible={sheet === "bulk"}
         onClose={() => (bulkCreating ? undefined : setSheet(null))}
-        title="Bulk Add Day Offs"
+        title="Block several dates"
       >
         <ScrollView className="px-5 pb-8" showsVerticalScrollIndicator={false}>
           {/* Month navigation */}
@@ -2138,9 +2051,10 @@ const DayOffs = () => {
         }}
       />
 
-      {/* Change history — one block's, or every block's (web "Change history"). */}
+      {/* One block's history (row History action). Every block's changes live in
+          the "Change history" tab. */}
       <BottomSheet
-        visible={sheet === "history"}
+        visible={sheet === "history" && historyFor != null}
         onClose={() => {
           setSheet(null);
           setHistoryFor(null);
