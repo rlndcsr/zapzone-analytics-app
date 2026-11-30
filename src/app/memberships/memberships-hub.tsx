@@ -31,7 +31,7 @@ const MODULES: HubModule[] = [
   },
   {
     icon: "layers",
-    title: "Membership Plans",
+    title: "Plans",
     description: "Pricing, billing cadence and access rules for each plan.",
     tags: ["Pricing", "Benefits"],
     accent: "#059669",
@@ -39,7 +39,7 @@ const MODULES: HubModule[] = [
   },
   {
     icon: "bar-chart-2",
-    title: "Membership Reports",
+    title: "Reports",
     description: "Members, revenue and renewals over time.",
     tags: ["Revenue", "Renewals"],
     accent: "#D97706",

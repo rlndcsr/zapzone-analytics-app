@@ -66,7 +66,7 @@ const UserManagementHub = () => {
 
   return (
     <ModuleHubScreen
-      title={isCompanyAdmin ? "User Management" : "Attendants"}
+      title={isCompanyAdmin ? "Administration" : "Team"}
       heading="What would you like to do?"
       intro="Look after your team, from staff accounts and PINs to activity and days off."
       quickLinks={quickLinks}

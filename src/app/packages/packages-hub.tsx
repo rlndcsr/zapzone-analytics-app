@@ -35,6 +35,7 @@ const QUICK_LINKS: HubQuickLink[] = [
   { icon: "percent", label: "Special Pricing", route: "/pricing/pricing" },
 ];
 
+// Same items, names and order as the web sidebar's Packages section.
 const MODULES: HubModule[] = [
   {
     icon: "package",
@@ -54,12 +55,12 @@ const MODULES: HubModule[] = [
     route: "/packages/custom-packages",
   },
   {
-    icon: "gift",
-    title: "Gift Cards",
-    description: "Manage and look up every gift card and its balance.",
-    tags: ["Balances", "Codes"],
-    accent: "#D97706",
-    route: "/packages/gift-cards",
+    icon: "plus",
+    title: "Create Package",
+    description: "Set up a new package with its pricing, spaces and add-ons.",
+    tags: ["New package", "Pricing"],
+    accent: "#0F766E",
+    route: "/packages/create-packages",
   },
   {
     icon: "home",
@@ -84,6 +85,14 @@ const MODULES: HubModule[] = [
     tags: ["Codes", "Discounts"],
     accent: "#0891B2",
     route: "/packages/promos",
+  },
+  {
+    icon: "gift",
+    title: "Gift Cards",
+    description: "Manage and look up every gift card and its balance.",
+    tags: ["Balances", "Codes"],
+    accent: "#D97706",
+    route: "/packages/gift-cards",
   },
 ];
 

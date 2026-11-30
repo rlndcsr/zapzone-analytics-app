@@ -42,6 +42,14 @@ const Events = () => {
       route: "/events/manage-events",
     },
     {
+      icon: "plus",
+      title: "Create Event",
+      description: "Schedule a new event with its dates, times and pricing.",
+      tags: ["New event", "Schedule"],
+      accent: "#0891B2",
+      route: "/events/create-event",
+    },
+    {
       icon: "shopping-bag",
       title: "Event Purchases",
       description: "See every customer purchase and open the details.",

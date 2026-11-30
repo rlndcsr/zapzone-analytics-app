@@ -16,16 +16,8 @@ const QUICK_LINKS: HubQuickLink[] = [
   { icon: "package", label: "Packages", route: "/packages/packages-hub" },
 ];
 
+// Same items, names and order as the web sidebar's Bookings section.
 const MODULES: HubModule[] = [
-  {
-    icon: "list",
-    title: "Manage Bookings",
-    description:
-      "Search, filter and update every booking, with payments and status at a glance.",
-    tags: ["Booking list", "Filters", "Reports"],
-    accent: "#0644C7",
-    route: "/bookings/bookings",
-  },
   {
     icon: "calendar",
     title: "Calendar View",
@@ -43,12 +35,30 @@ const MODULES: HubModule[] = [
     route: "/bookings/space-schedule",
   },
   {
+    icon: "list",
+    title: "Manage Bookings",
+    description:
+      "Search, filter and update every booking, with payments and status at a glance.",
+    tags: ["Booking list", "Filters", "Reports"],
+    accent: "#0644C7",
+    route: "/bookings/bookings",
+  },
+  {
     icon: "map-pin",
     title: "Location Requests",
     description: "Review and answer requests to move a booking's location.",
     tags: ["Approvals", "Transfers"],
     accent: "#7C3AED",
     route: "/bookings/location-requests",
+  },
+  {
+    // Web "Create Bookings" opens the on-site booking flow (OnsiteBooking).
+    icon: "plus",
+    title: "Create Bookings",
+    description: "Book a package for a guest at the front desk.",
+    tags: ["New booking", "On-site"],
+    accent: "#0891B2",
+    route: "/bookings/create-booking",
   },
 ];
 

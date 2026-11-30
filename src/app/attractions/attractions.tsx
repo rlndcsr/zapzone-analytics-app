@@ -32,6 +32,14 @@ const MODULES: HubModule[] = [
     route: "/attractions/manage-attractions",
   },
   {
+    icon: "plus-circle",
+    title: "Create Attractions",
+    description: "Set up a new attraction with its pricing, capacity and photos.",
+    tags: ["New attraction", "Pricing"],
+    accent: "#0891B2",
+    route: "/attractions/create-attraction",
+  },
+  {
     icon: "shopping-bag",
     title: "Manage Purchases",
     description:

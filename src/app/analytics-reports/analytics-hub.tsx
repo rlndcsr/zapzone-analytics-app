@@ -5,7 +5,7 @@ import {
 } from "../../components/ui/ModuleHub";
 import { getCurrentUser } from "../../lib/session";
 
-// The Analytics & Reports module hub, same design as the other modules.
+// The Reports module hub (web sidebar section "Reports"), same design as the other modules.
 const AnalyticsHub = () => {
   const role = getCurrentUser()?.role;
   const canManageSubModules =
@@ -52,7 +52,7 @@ const AnalyticsHub = () => {
     },
     {
       icon: "bar-chart-2",
-      title: "Accounting",
+      title: "Accounting & Analytics",
       description: "Purchases made on the dates you pick.",
       tags: ["Purchases", "Date range"],
       accent: "#D97706",
@@ -62,7 +62,7 @@ const AnalyticsHub = () => {
 
   return (
     <ModuleHubScreen
-      title="Analytics & Reports"
+      title="Reports"
       heading="What would you like to do?"
       intro="See how the business is doing, from revenue and bookings to page visits and accounting."
       quickLinks={quickLinks}

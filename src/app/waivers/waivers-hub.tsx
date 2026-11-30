@@ -50,54 +50,71 @@ function manageLinksFor(role: string | undefined): HubQuickLink[] {
   ];
 }
 
-const MODULES: HubModule[] = [
-  {
-    icon: "file-text",
-    title: "Waiver Records",
-    description:
-      "Every signed waiver, with filters, check-in and the kiosk launcher.",
-    tags: ["Records", "Kiosk", "Export CSV"],
-    accent: "#0644C7",
-    route: "/waivers/waivers",
-  },
-  {
-    icon: "layout",
-    title: "Templates",
-    description: "The waiver text guests sign, assigned to activities.",
-    tags: ["Legal text", "Activities"],
-    accent: "#059669",
-    route: "/waivers/templates",
-  },
-  {
-    icon: "users",
-    title: "Groups Invite",
-    description: "Send a chaperone one link to collect a whole group's waivers.",
-    tags: ["Groups", "Share link"],
-    accent: "#D97706",
-    route: "/waivers/group-invites",
-  },
-  {
-    icon: "bar-chart-2",
-    title: "Reports",
-    description: "Waiver totals and trends over time.",
-    tags: ["Totals", "Trends"],
-    accent: "#7C3AED",
-    route: "/waivers/reports",
-  },
-];
+const RECORDS: HubModule = {
+  icon: "file-text",
+  title: "Waiver Records",
+  description:
+    "Every signed waiver, with filters, check-in and the kiosk launcher.",
+  tags: ["Records", "Kiosk", "Export CSV"],
+  accent: "#0644C7",
+  route: "/waivers/waivers",
+};
+
+/**
+ * The web sidebar's Waivers section for this role: admins and managers get
+ * Waiver Records, Templates, Group Invites; attendants get Waiver Records,
+ * Reports. Reports stays in the Manage row for admins and managers.
+ */
+function modulesFor(role: string | undefined): HubModule[] {
+  if (role === "company_admin" || role === "location_manager") {
+    return [
+      RECORDS,
+      {
+        icon: "layout",
+        title: "Templates",
+        description: "The waiver text guests sign, assigned to activities.",
+        tags: ["Legal text", "Activities"],
+        accent: "#059669",
+        route: "/waivers/templates",
+      },
+      {
+        icon: "users",
+        title: "Group Invites",
+        description: "Send a chaperone one link to collect a whole group's waivers.",
+        tags: ["Groups", "Share link"],
+        accent: "#D97706",
+        route: "/waivers/group-invites",
+      },
+    ];
+  }
+  return [
+    RECORDS,
+    {
+      icon: "bar-chart-2",
+      title: "Reports",
+      description: "Waiver totals and trends over time.",
+      tags: ["Totals", "Trends"],
+      accent: "#7C3AED",
+      route: "/waivers/reports",
+    },
+  ];
+}
 
 // The Waivers module hub, same design as the other modules. The records list
 // stays at /waivers/waivers (titled Waiver Records) because notifications and
 // the check-in desk link there directly, some with ?openId.
-const WaiversHub = () => (
-  <ModuleHubScreen
-    title="Waivers"
-    heading="What would you like to do?"
-    intro="Collect and track guest waivers, from signed records to templates and group invites."
-    quickLinks={QUICK_LINKS}
-    manageLinks={manageLinksFor(getCurrentUser()?.role)}
-    modules={MODULES}
-  />
-);
+const WaiversHub = () => {
+  const role = getCurrentUser()?.role;
+  return (
+    <ModuleHubScreen
+      title="Waivers"
+      heading="What would you like to do?"
+      intro="Collect and track guest waivers, from signed records to templates and group invites."
+      quickLinks={QUICK_LINKS}
+      manageLinks={manageLinksFor(role)}
+      modules={modulesFor(role)}
+    />
+  );
+};
 
 export default WaiversHub;

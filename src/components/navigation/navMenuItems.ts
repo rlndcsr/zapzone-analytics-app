@@ -37,7 +37,7 @@ export type NavMenuItem = {
 const BASE_NAV_MENU_ITEMS: NavMenuItem[] = [
   {
     key: "home",
-    label: "Home",
+    label: "Dashboard",
     icon: Home,
     route: "/home",
     mode: "navigate",
@@ -70,7 +70,7 @@ const BASE_NAV_MENU_ITEMS: NavMenuItem[] = [
   {
     // Between Pricing and Waivers, as in the web admin sidebar.
     key: "custom-fields",
-    label: "Custom Fields",
+    label: "Configuration",
     icon: CheckSquare,
     route: "/custom-fields/custom-fields",
   },
@@ -100,19 +100,19 @@ const BASE_NAV_MENU_ITEMS: NavMenuItem[] = [
   },
   {
     key: "email",
-    label: "Email Campaign",
+    label: "Communication",
     icon: Mail,
     route: "/email-campaign/email-campaign-hub",
   },
   {
     key: "payments",
-    label: "Payments",
+    label: "Financial",
     icon: CreditCard,
     route: "/payments/payments-hub",
   },
   {
     key: "analytics",
-    label: "Analytics & Reports",
+    label: "Reports",
     icon: BarChart3,
     route: "/analytics-reports/analytics-hub",
   },
@@ -120,14 +120,14 @@ const BASE_NAV_MENU_ITEMS: NavMenuItem[] = [
 
 const USER_MANAGEMENT_ITEM: NavMenuItem = {
   key: "management",
-  label: "User Management",
+  label: "Administration",
   icon: UserCog,
   route: "/user-managements/user-management-hub",
 };
 
 const ATTENDANTS_MANAGEMENT_ITEM: NavMenuItem = {
   key: "management",
-  label: "Attendants Management",
+  label: "Team",
   icon: UserCog,
   route: "/user-managements/user-management-hub",
 };
@@ -145,9 +145,15 @@ function managementItemForRole(
   }
 }
 
+/** Sections the web sidebar leaves out of the attendant menu. */
+const ATTENDANT_HIDDEN_KEYS = new Set(["custom-fields", "payments", "analytics"]);
+
 export function getNavMenuItems(
   role: UserRole | null | undefined,
 ): NavMenuItem[] {
+  if (role === "attendant") {
+    return BASE_NAV_MENU_ITEMS.filter((item) => !ATTENDANT_HIDDEN_KEYS.has(item.key));
+  }
   const management = managementItemForRole(role);
   if (!management) return BASE_NAV_MENU_ITEMS;
 
