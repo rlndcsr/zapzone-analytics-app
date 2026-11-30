@@ -53,6 +53,7 @@ import {
   useFeeSupports,
 } from "../../lib/hooks/useFeeSupports";
 import { useActiveLocation } from "../../lib/location/activeLocationStore";
+import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
 import { getToken } from "../../lib/session";
 import {
   deleteFeeSupport,
@@ -167,6 +168,7 @@ type ColKey =
   | "amount"
   | "calculation"
   | "application"
+  | "chargeType"
   | "entityType"
   | "entities"
   | "location"
@@ -176,6 +178,7 @@ const DEFAULT_COLS: Cols = {
   amount: true,
   calculation: true,
   application: true,
+  chargeType: true,
   entityType: true,
   entities: true,
   location: true,
@@ -185,6 +188,7 @@ const COLUMN_META: { key: ColKey; label: string }[] = [
   { key: "amount", label: "Amount" },
   { key: "calculation", label: "Calculation" },
   { key: "application", label: "Application" },
+  { key: "chargeType", label: "Charge Type" },
   { key: "entityType", label: "Entity Type" },
   { key: "entities", label: "Entities" },
   { key: "location", label: "Location" },
@@ -246,6 +250,9 @@ const FeeSupportCard = ({
               row.applicationType === "additive" ? "Additive" : "Inclusive"
             }
           />
+        )}
+        {cols.chargeType && (
+          <Field label="Charge Type" value={feeChargeTypeLabel(row.chargeType)} />
         )}
         {cols.entityType && (
           <Field label="Entity Type" value={entity.label} icon={entity.icon} />
@@ -476,6 +483,7 @@ const FeeSupport = () => {
         "Amount",
         "Calculation",
         "Application",
+        "Charge Type",
         "Entity Type",
         "Entities",
         "Location",
@@ -489,6 +497,7 @@ const FeeSupport = () => {
           f.amountLabel,
           f.calculationType,
           f.applicationType,
+          feeChargeTypeLabel(f.chargeType),
           f.entityType,
           f.entityCount,
           feeSupportLocationLabel(f),

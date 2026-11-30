@@ -15,6 +15,13 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { markFeeSupportsStale } from "../../lib/hooks/useFeeSupports";
+import {
+  DEFAULT_FEE_CHARGE_TYPE,
+  FEE_CHARGE_TYPE_HINT,
+  FEE_CHARGE_TYPE_OPTIONS,
+  feeChargeTypePayload,
+  type FeeChargeType,
+} from "../../lib/pricing/feeChargeType";
 import { getActiveLocationId } from "../../lib/location/activeLocationStore";
 import { getCurrentUser, getToken } from "../../lib/session";
 import {
@@ -146,6 +153,10 @@ const CreateFeeSupport = () => {
   const [amount, setAmount] = useState("0");
   const [applicationType, setApplicationType] =
     useState<FeeApplicationType>("additive");
+  const [chargeType, setChargeType] = useState<FeeChargeType>(DEFAULT_FEE_CHARGE_TYPE);
+  // What the edit form opened with; null until the record loads. A save sends charge_type only
+  // when the choice differs from this, so the stored value is never rewritten by accident.
+  const [loadedChargeType, setLoadedChargeType] = useState<FeeChargeType | null>(null);
   const [entityType, setEntityType] = useState<FeeSupportEntityType>("package");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [appliesToAll, setAppliesToAll] = useState(false);
@@ -180,6 +191,8 @@ const CreateFeeSupport = () => {
         setCalcType(d.calculationType);
         setAmount(String(d.feeAmount));
         setApplicationType(d.applicationType);
+        setChargeType(d.chargeType);
+        setLoadedChargeType(d.chargeType);
         pendingIdsRef.current = d.entityIds;
         setEntityType(d.entityType);
         setAppliesToAll(d.appliesToAll);
@@ -289,6 +302,12 @@ const CreateFeeSupport = () => {
       entity_ids: appliesToAll ? [] : selectedIds,
       applies_to_all: appliesToAll,
       is_active: active,
+      // always on create; on edit only when changed (WS4 Phase 1)
+      ...feeChargeTypePayload({
+        editing: editId != null,
+        loaded: loadedChargeType,
+        chosen: chargeType,
+      }),
     };
     setSaving(true);
     try {
@@ -445,6 +464,17 @@ const CreateFeeSupport = () => {
             value={applicationType}
             onChange={setApplicationType}
           />
+          <Text className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1.5 mt-3">
+            Charge Type
+          </Text>
+          <Segmented
+            options={FEE_CHARGE_TYPE_OPTIONS}
+            value={chargeType}
+            onChange={setChargeType}
+          />
+          <Text className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">
+            {FEE_CHARGE_TYPE_HINT}
+          </Text>
           <View className="bg-blue-50 dark:bg-blue-900/20 rounded-xl px-3 py-2.5 mt-3 mb-1">
             <Text className="text-sm text-gray-600 dark:text-gray-300">
               Preview ($100):{" "}

@@ -350,6 +350,24 @@
 - **Verification:** Source-verified
 - **Open questions:** Should percentage fees be capped?
 
+### BR-FEE-003 — Charge type: Customer fee or Tax
+- **Rule:**
+  - `charge_type` is `fee` or `tax`. It is optional on create and update (`sometimes|in:fee,tax`); any other value
+    returns 422.
+  - Omitted on create, it is stored as `fee` (column default). Omitted on update, the stored value is kept.
+  - Reports count `tax` as Tax Charged and every other value as Customer Fees (`FeeSupport::chargeType()`).
+  - Existing rows were classified once, by name, in the Backend migration. Clients never infer it from the name.
+  - Mobile always sends it on create (default `fee`), and on edit only when staff changed it.
+- **Workflow:** Fee Supports create/edit, list, table, detail, CSV.
+- **Enforcement layer:** Backend (server-enforced); Mobile client logic (`feeChargeTypePayload`).
+- **Evidence:** Backend `2bbd0fa` (`FeeSupportController::store`/`update`, `FeeSupport::chargeType()`,
+  `2026_11_27_000002_add_charge_type_to_fee_supports_table`). Web `47b70b1` `FeeSupports.tsx`. Mobile
+  `src/lib/pricing/feeChargeType.ts`, `create-fee-support.tsx`.
+- **Exceptions:** Mobile checkout payloads don't yet carry `fee_support_id` (WS4 Phase 2).
+- **Verification:** Test-backed (`feeChargeType.test.ts`) for the mapping and payload decision. Screens are
+  Source-verified, and device verification is pending.
+- **Open questions:** None.
+
 ### BR-FEE-002 — A missing fee total is not $0
 - **Rule:** A fee quote without a usable total is treated as "no data" (`null`), and callers keep the fee they already showed rather than charging zero fees.
 - **Workflow:** Shared pricing services.

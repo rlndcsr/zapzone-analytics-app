@@ -272,17 +272,32 @@
 
 - **Purpose:** Extra fees (fixed or percentage; additive or inclusive) applied to packages, attractions, events or memberships.
 - **Implementation status:** Partially implemented · **Verification:** Source-verified; Device verification required for the create path (KL-PRICE-003).
-- **Routes / screens:** `src/app/pricing/fee-support.tsx` (card/table view, filters, detail, toggle, delete, CSV export, KPIs); `src/app/pricing/create-fee-support.tsx` (create/edit: name, location, calculation type, amount, application type, entity type, "apply to all" or item checklist, active; $100 preview).
+- **Routes / screens:** `src/app/pricing/fee-support.tsx` (card/table view, filters, detail, toggle, delete, CSV export, KPIs); `src/app/pricing/create-fee-support.tsx` (create/edit: name, location, calculation type, amount, application type, **charge type**, entity type, "apply to all" or item checklist, active; $100 preview).
+- **Charge type (WS4 Phase 1, Web `47b70b1` / Backend `2bbd0fa`):**
+  - Each fee support is a **Customer fee** (`fee`) or a **Tax** (`tax`), which decides how accounting reports count
+    it.
+  - It is shown in the table (toggleable "Charge Type" column), on the list cards, in the detail sheet and in the
+    CSV export.
+  - Only a stored `tax` shows as Tax. Missing or unsupported values show as Customer fee, as the server reports them
+    (`FeeSupport::chargeType()`). Nothing is inferred from the name.
+  - **Create** always sends `charge_type`, defaulting to Customer fee, with Web's hint.
+  - **Edit** sends `charge_type` only when staff changed it, an approved refinement on Web, which always re-sends
+    it. So a save that didn't touch it, or put it back, never rewrites the stored value. An edit whose record didn't
+    load sends none.
+  - No sorting, filter or duplicate action exists on Mobile's fee screens or on Web. Logic and tests are in
+    `src/lib/pricing/feeChargeType.ts`.
+  - **Phase 2 (open):** Mobile checkout `applied_fees` still omit `fee_support_id`, so reports classify those fees
+    by unique fee name.
 - **Roles:** All staff roles (routes under `staff`, `routes/api.php` L506–509). Server `update` has no record-ownership check (KL-PRICE-011).
 - **Location scoping:** List keeps company-wide fees plus the active location's.
 - **Main workflows & operations:** `GET /api/fee-supports?per_page=100` (one page, sorted newest first client-side), toggle, delete, `GET /api/fee-supports/{id}`, `POST` / `PUT`.
 - **Data sources:** `useFeeSupports`; `src/services/feeSupportService.ts`.
-- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-PRICE-006.
+- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-FEE-003, BR-PRICE-006.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/fee-supports/FeeSupports.tsx` — **Partial**: web sends `company_id` (falls back to `1` when the user has none); mobile never sends it (KL-PRICE-003).
 - **Shared components & utilities:** `FeeSupportFiltersSheet`, `FeeSupportDetailSheet`, `FeeSupportTable`, `ViewToggle`.
 - **Loading / empty / error / refresh:** As Special Pricing.
 - **Platform-specific behaviour:** No `KeyboardAvoidingView` on the create screen (KL-PRICE-005).
-- **Tests:** None for fee definitions; `combineFreshPricing.test.ts` covers how a fee total is combined.
+- **Tests:** `feeChargeType.test.ts` (charge type display mapping, choices, and the create and edit payload decision); `combineFreshPricing.test.ts` covers how a fee total is combined. Screen wiring is Source-verified only; device verification of the charge type is pending.
 - **Known limitations:** KL-PRICE-003, KL-PRICE-004, KL-PRICE-005, KL-PRICE-011 (security).
 - **Source references:** `fee-support.tsx`; `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`); `zapzone-backend@ae877e2:app/Http/Controllers/Api/FeeSupportController.php` (`store`, `update`, `getForEntity`).
 

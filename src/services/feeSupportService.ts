@@ -1,4 +1,8 @@
 import { apiRequest } from "../lib/api";
+import {
+  normalizeFeeChargeType,
+  type FeeChargeType,
+} from "../lib/pricing/feeChargeType";
 
 /** Fee-support active-state, mirrored from the backend `is_active` flag. */
 export type FeeSupportStatus = "active" | "inactive";
@@ -18,6 +22,8 @@ export type FeeSupportRow = {
   feeAmount: number;
   calculationType: FeeCalculationType;
   applicationType: FeeApplicationType;
+  /** Customer fee or Tax, as reports count it (only a stored "tax" is Tax). */
+  chargeType: FeeChargeType;
   /** Display label — "4.87%" for percentage, "$4.87" for fixed. */
   amountLabel: string;
   entityType: FeeSupportEntityType;
@@ -39,6 +45,8 @@ type RawFeeSupport = {
   fee_amount?: number | string | null;
   fee_calculation_type?: string | null;
   fee_application_type?: string | null;
+  /** "fee" | "tax" (Backend 2bbd0fa); read through normalizeFeeChargeType. */
+  charge_type?: unknown;
   /** `json` column cast to `array` by the model, so normally a real array — but
    *  see {@link parseEntityIds} for the string form we tolerate. */
   entity_ids?: number[] | string | null;
@@ -138,6 +146,7 @@ function mapFeeSupport(raw: RawFeeSupport): FeeSupportRow {
     feeAmount,
     calculationType,
     applicationType: normalizeApplicationType(raw.fee_application_type),
+    chargeType: normalizeFeeChargeType(raw.charge_type),
     amountLabel: amountLabel(feeAmount, calculationType),
     entityType: normalizeEntityType(raw.entity_type),
     entityCount: parseEntityIds(raw.entity_ids).length,
@@ -234,6 +243,11 @@ export type FeeSupportInput = {
    */
   applies_to_all: boolean;
   is_active: boolean;
+  /**
+   * Customer fee or Tax. Always sent on create; on edit only when staff changed it, so the server
+   * keeps its stored value otherwise — build it with `feeChargeTypePayload`.
+   */
+  charge_type?: FeeChargeType;
 };
 
 /** POST /api/fee-supports — create a fee support rule. */
@@ -260,6 +274,8 @@ export type FeeSupportDetail = {
   /** See {@link FeeSupportInput.applies_to_all}. */
   appliesToAll: boolean;
   isActive: boolean;
+  /** As shown — the edit form's starting point (see feeChargeTypePayload). */
+  chargeType: FeeChargeType;
 };
 
 /** GET /api/fee-supports/{id} — full record for the edit form. */
@@ -295,6 +311,7 @@ export async function fetchFeeSupport(
     entityIds: parseEntityIds(r.entity_ids as number[] | string | null),
     appliesToAll: !!r.applies_to_all,
     isActive: r.is_active == null ? true : !!r.is_active,
+    chargeType: normalizeFeeChargeType(r.charge_type),
   };
 }
 

@@ -9,6 +9,7 @@ import {
 } from "react-native";
 
 import { formatDateET } from "../../lib/date/venueTime";
+import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
 import { getCurrentUser, getToken } from "../../lib/session";
 import { fetchAttractions } from "../../services/attractionsService";
 import { fetchPackages } from "../../services/bookingsService";
@@ -281,6 +282,11 @@ export function FeeSupportDetailSheet({
             icon={isAdditive ? "plus-circle" : "check-circle"}
             label="Application"
             value={isAdditive ? "Additive" : "Inclusive"}
+          />
+          <DetailTile
+            icon="file-text"
+            label="Charge type"
+            value={feeChargeTypeLabel(row.chargeType)}
           />
           <DetailTile
             icon="calendar"

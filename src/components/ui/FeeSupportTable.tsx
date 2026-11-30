@@ -2,6 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import { memo, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
+import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
 import {
   feeSupportLocationLabel,
   type FeeSupportEntityType,
@@ -97,6 +98,7 @@ export type FeeColKey =
   | "amount"
   | "calculation"
   | "application"
+  | "chargeType"
   | "entityType"
   | "entities"
   | "location"
@@ -170,6 +172,17 @@ const COLUMNS: Column[] = [
     render: (row) => (
       <Text numberOfLines={1} className={CELL_TEXT}>
         {row.applicationType === "additive" ? "Additive" : "Inclusive"}
+      </Text>
+    ),
+  },
+  {
+    key: "chargeType",
+    label: "Charge Type",
+    width: 130,
+    toggle: "chargeType",
+    render: (row) => (
+      <Text numberOfLines={1} className={CELL_TEXT}>
+        {feeChargeTypeLabel(row.chargeType)}
       </Text>
     ),
   },
