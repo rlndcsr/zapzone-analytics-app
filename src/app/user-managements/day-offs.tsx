@@ -1244,7 +1244,7 @@ const DayOffs = () => {
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header — back, title, and the primary Add action (Manage Attractions layout). */}
+      {/* Header — back and title (Manage Attractions layout). */}
       <View className="bg-white dark:bg-neutral-900 pt-12 pb-3 px-4 w-full z-10 border-b border-gray-100 dark:border-neutral-800">
         <View className="flex-row items-center gap-3">
           <Pressable
@@ -1261,17 +1261,6 @@ const DayOffs = () => {
           >
             Days Off & Availability
           </Text>
-          {canManage && (
-            <Pressable
-              onPress={openCreate}
-              className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
-              accessibilityRole="button"
-              accessibilityLabel="Add block"
-            >
-              <Feather name="plus" size={16} color="#FFFFFF" />
-              <Text className="text-sm font-semibold text-white">Add block</Text>
-            </Pressable>
-          )}
         </View>
       </View>
 
@@ -1297,9 +1286,10 @@ const DayOffs = () => {
             Block the location, birthday packages, rooms or attractions for a day or outside set hours.
           </Text>
 
-          {/* Secondary actions — Select and Several dates (web toolbar). */}
+          {/* Actions — Select and Several dates, with Add block full width below. */}
           {canManage && (
-            <View className="flex-row gap-2 mb-4">
+            <View className="mb-4">
+              <View className="flex-row gap-2 mb-2">
               {tab === "blocks" && dayOffs.length > 0 && (
                 <Pressable
                   onPress={toggleSelectionMode}
@@ -1324,6 +1314,18 @@ const DayOffs = () => {
                 <Feather name="calendar" size={16} color={PRIMARY} />
                 <Text numberOfLines={1} className="text-gray-700 dark:text-gray-200 font-semibold text-sm">
                   Several dates
+                </Text>
+              </Pressable>
+              </View>
+              <Pressable
+                onPress={openCreate}
+                className="h-11 rounded-xl items-center justify-center flex-row gap-2 bg-[#0644C7] active:opacity-90"
+                accessibilityRole="button"
+                accessibilityLabel="Add block"
+              >
+                <Feather name="plus" size={16} color="#FFFFFF" />
+                <Text numberOfLines={1} className="text-white font-semibold text-sm">
+                  Add block
                 </Text>
               </Pressable>
             </View>
