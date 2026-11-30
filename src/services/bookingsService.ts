@@ -12,6 +12,8 @@ import { fetchAllPages, uniqueById } from "../lib/fetchAllPages";
 import { scheduleCoversDate, scheduleDayEntries } from "../lib/packages/scheduleDays";
 import { cardLabelFromPayments } from "../lib/payments/cardLabel";
 import { checkoutTokenBody, rememberCheckoutToken } from "../lib/payments/checkoutTokens";
+import { bookingPaymentBody } from "../lib/payments/receiptNumber";
+import type { RecordingReply } from "../lib/payments/recordingOutcome";
 import { roomIsAvailable } from "../lib/rooms";
 import { normalizeCategory } from "../lib/venueCategories";
 import { bookingSpaceFields } from "../lib/bookings/bookingSpaces";
@@ -2609,28 +2611,26 @@ export async function recordBookingPayment(
     method?: BookingPaymentMethod;
     notes?: string | null;
     referenceNumber?: string | null;
+    /** The checked, trimmed Receipt Number (lib/payments/receiptNumber); null/absent = not sent. */
+    externalReference?: string | null;
   },
-): Promise<void> {
-  const method = params.method ?? "in-store";
-  const defaultNote = params.referenceNumber
-    ? `${method === "in-store" ? "In-store" : "Authorize.net"} payment for booking ${params.referenceNumber}`
-    : "Recorded from analytics app";
-
-  await apiRequest(`/api/payments`, {
+): Promise<RecordingReply> {
+  // The body is built by a tested helper that reproduces the b738211 body
+  // exactly and only appends `external_reference` (spec 005). The reply's
+  // status and body are returned so the caller can classify the outcome (201
+  // new vs 200 matching existing); a failure is reported without the server's
+  // message, which can quote the receipt number back.
+  let status: number | null = null;
+  const body = await apiRequest<unknown>(`/api/payments`, {
     method: "POST",
     token,
-    body: {
-      payable_id: params.bookingId,
-      payable_type: "booking",
-      customer_id: params.customerId ?? undefined,
-      location_id: params.locationId ?? undefined,
-      amount: params.amount,
-      currency: "USD",
-      method,
-      status: "completed",
-      notes: params.notes?.trim() || defaultNote,
+    body: bookingPaymentBody(params),
+    redactErrorReport: true,
+    onSuccessStatus: (s) => {
+      status = s;
     },
   });
+  return { status, body };
 }
 
 export type PackageAddOn = {

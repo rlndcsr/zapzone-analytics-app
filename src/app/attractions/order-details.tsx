@@ -28,8 +28,22 @@ import {
   PAYMENT_TYPE,
   fetchPaymentsForPayable,
   recordPayment,
+  recordPaymentGuarded,
   type PaymentRow,
 } from "../../services/paymentsService";
+import { ReceiptNumberField } from "../../components/ui/ReceiptNumberField";
+import {
+  checkReceiptNumber,
+  orderVenuePaymentInput,
+  receiptNumberError,
+} from "../../lib/payments/receiptNumber";
+import { recordKey, unconfirmedRecordingFor } from "../../lib/payments/recordingGuard";
+import {
+  blockedNotice,
+  recordedNote,
+  recordingNotice,
+} from "../../lib/payments/recordingOutcome";
+import { confirmDespiteUnconfirmed } from "../../lib/payments/unconfirmedPrompt";
 import {
   cancelTicketOrder,
   checkInTicketOrder,
@@ -351,6 +365,9 @@ export default function OrderDetailsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [checkingIn, setCheckingIn] = useState<number | "all" | null>(null);
   const [acting, setActing] = useState<"pay" | "cancel" | null>(null);
+  /** Receipt Number for the venue payment (spec 005, web TicketOrderDetails). */
+  const [receiptInput, setReceiptInput] = useState("");
+  const recordingRef = useRef(false);
   const [showQr, setShowQr] = useState(false);
 
   const load = useCallback(async () => {
@@ -463,47 +480,104 @@ export default function OrderDetailsScreen() {
     [order, load],
   );
 
-  const recordVenuePayment = useCallback(() => {
-    if (!order || order.remainingBalance <= 0) return;
-    Alert.alert(
-      "Record payment",
-      `Record ${money(order.remainingBalance)} collected at the venue for ${order.referenceNumber}?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Record",
-          onPress: async () => {
-            const token = getToken();
-            if (!token) return;
-            setActing("pay");
-            try {
-              await recordPayment(token, {
-                payable_id: order.id,
-                payable_type: PAYMENT_TYPE.TICKET_ORDER,
-                amount: order.remainingBalance,
-                method: "in-store",
-                status: "completed",
-                location_id: order.locationId,
-                notes: `Venue payment for order ${order.referenceNumber}`,
-              });
-              Alert.alert(
-                "Payment recorded",
-                "Every ticket on the order is settled.",
-              );
-              await load();
-            } catch (e) {
-              Alert.alert(
-                "Payment failed",
-                e instanceof Error ? e.message : "Please try again.",
-              );
-            } finally {
-              setActing(null);
-            }
-          },
-        },
-      ],
-    );
-  }, [order, load]);
+  const recordVenuePayment = useCallback(async () => {
+    // Synchronous: one confirmation dialog, and one recording, at a time.
+    if (!order || order.remainingBalance <= 0 || recordingRef.current) return;
+    const receiptCheck = checkReceiptNumber(receiptInput);
+    if (!receiptCheck.ok) {
+      Alert.alert("Receipt Number too long", receiptNumberError(receiptInput) ?? "");
+      return;
+    }
+    const token = getToken();
+    if (!token) return;
+
+    // Captured now: the dialog shows exactly what is sent.
+    const amount = order.remainingBalance;
+    const receipt = receiptCheck.value;
+    const target = {
+      id: order.id,
+      locationId: order.locationId,
+      referenceNumber: order.referenceNumber,
+    };
+
+    recordingRef.current = true;
+    try {
+      const key = recordKey("ticket_order", target.id);
+      const earlier = key ? unconfirmedRecordingFor(token, key) : null;
+      if (earlier && !(await confirmDespiteUnconfirmed("order", money(earlier.amount)))) {
+        return;
+      }
+      const confirmed = await new Promise<boolean>((resolve) => {
+        Alert.alert(
+          "Record payment",
+          `Record ${money(amount)} collected at the venue for ${target.referenceNumber}?${
+            receipt ? `\n\nReceipt Number: ${receipt}` : ""
+          }`,
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+            { text: "Record", onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        );
+      });
+      if (!confirmed) return;
+
+      setActing("pay");
+      const outcome = await recordPaymentGuarded({
+        token,
+        payableType: "ticket_order",
+        payableId: target.id,
+        amount,
+        receipt,
+        acknowledgedUnconfirmed: earlier !== null,
+        send: () =>
+          recordPayment(
+            token,
+            orderVenuePaymentInput({
+              orderId: target.id,
+              amount,
+              locationId: target.locationId,
+              referenceNumber: target.referenceNumber,
+              externalReference: receipt,
+            }),
+          ),
+      });
+
+      if (outcome.kind === "stale") return; // signed out or switched account meanwhile
+      if (outcome.kind === "blocked") {
+        const n = blockedNotice("order");
+        Alert.alert(n.title, n.message);
+      } else if (outcome.kind === "needsAcknowledgement") {
+        Alert.alert(
+          "Earlier payment unconfirmed",
+          "An earlier payment on this order could not be confirmed. Verify its payments, then record again.",
+        );
+      } else if (outcome.kind === "recorded") {
+        setReceiptInput("");
+        const note = recordedNote(outcome);
+        if (outcome.matchedExisting) Alert.alert("Already recorded", note ?? "");
+        else
+          Alert.alert(
+            "Payment recorded",
+            `Every ticket on the order is settled.${note ? `\n\n${note}` : ""}`,
+          );
+      } else {
+        // Not recorded, or not confirmed: the typed receipt stays for staff.
+        const n = recordingNotice(outcome, "order")!;
+        Alert.alert(n.title, n.message);
+      }
+    } finally {
+      recordingRef.current = false;
+      setActing(null);
+    }
+
+    // Reload on its own: a failed reload never changes what was reported above.
+    try {
+      await load();
+    } catch {
+      // the screen shows its own load error
+    }
+  }, [order, receiptInput, load]);
 
   const cancelOrder = useCallback(() => {
     if (!order) return;
@@ -672,6 +746,15 @@ export default function OrderDetailsScreen() {
         }
       >
         <View className="px-5 pt-5">
+          {/* Receipt Number for the venue payment — beside Record payment, as on the web. */}
+          {canRecordPayment && (
+            <ReceiptNumberField
+              value={receiptInput}
+              onChangeText={setReceiptInput}
+              editable={acting === null}
+              className="mb-3"
+            />
+          )}
           {(canRecordPayment || canCancel) && (
             <View className="mb-4 flex-row gap-3">
               {canRecordPayment && (

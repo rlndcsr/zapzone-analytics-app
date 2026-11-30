@@ -1,15 +1,26 @@
 import { Feather } from "@expo/vector-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, TextInput, View } from "react-native";
 
 import { bookingUpdateAfterPayment } from "../../lib/payments/paymentState";
+import { checkReceiptNumber, receiptNumberError } from "../../lib/payments/receiptNumber";
+import { recordKey, unconfirmedRecordingFor } from "../../lib/payments/recordingGuard";
+import {
+  addsNewPayment,
+  blockedNotice,
+  recordedNote,
+  recordingNotice,
+} from "../../lib/payments/recordingOutcome";
+import { confirmDespiteUnconfirmed } from "../../lib/payments/unconfirmedPrompt";
 import { getToken } from "../../lib/session";
 import {
   fetchBookingDetail,
   recordBookingPayment,
   updateBooking,
 } from "../../services/bookingsService";
+import { recordPaymentGuarded } from "../../services/paymentsService";
 import { BottomSheet } from "./BottomSheet";
+import { ReceiptNumberField } from "./ReceiptNumberField";
 
 const formatMoney = (value: number) =>
   `$${(Number.isNaN(value) ? 0 : value).toLocaleString("en-US", {
@@ -54,7 +65,12 @@ export function ProcessPaymentSheet({
 }: Props) {
   const [amount, setAmount] = useState("");
   const [notes, setNotes] = useState("");
+  const [receipt, setReceipt] = useState("");
   const [saving, setSaving] = useState(false);
+  // Synchronous: a second tap in the same frame never starts a second recording.
+  const inFlightRef = useRef(false);
+  // Once staff have submitted, a refresh must not overwrite the amount they typed.
+  const attemptedRef = useRef(false);
 
   const outstanding = Math.max(0, totalAmount - amountPaid);
 
@@ -62,18 +78,21 @@ export function ProcessPaymentSheet({
   useEffect(() => {
     if (!visible) return;
     setNotes("");
+    setReceipt("");
     setSaving(false);
+    attemptedRef.current = false;
   }, [visible, bookingId]);
 
   // Default to the outstanding balance, floored to cents exactly as the web does.
-  // Re-runs when the caller's fetch refines the amounts.
+  // Re-runs when the caller's fetch refines the amounts — until a submission,
+  // after which the refreshed balance shows above but the typed amount stays.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || attemptedRef.current) return;
     setAmount((Math.floor(outstanding * 100) / 100).toFixed(2));
   }, [visible, bookingId, outstanding]);
 
   const handleSubmit = async () => {
-    if (bookingId == null) return;
+    if (bookingId == null || inFlightRef.current) return;
 
     const value = parseFloat(amount);
     if (isNaN(value) || value <= 0) {
@@ -91,28 +110,99 @@ export function ProcessPaymentSheet({
       return;
     }
 
+    const receiptCheck = checkReceiptNumber(receipt);
+    if (!receiptCheck.ok) {
+      Alert.alert("Receipt Number too long", receiptNumberError(receipt) ?? "");
+      return;
+    }
+
     const token = getToken();
     if (!token) {
       Alert.alert("Not authenticated", "Please sign in again.");
       return;
     }
 
-    setSaving(true);
-    // Once the payment POST succeeds it is recorded — a later failure must not
-    // read as "Payment failed", or a retry from this sheet records it twice.
-    let paid = false;
+    inFlightRef.current = true;
+    attemptedRef.current = true;
     try {
-      await recordBookingPayment(token, {
-        bookingId,
-        amount: value,
-        locationId,
-        customerId,
-        method: "in-store",
-        notes,
-        referenceNumber,
-      });
-      paid = true;
+      // An earlier attempt on this booking that could not be confirmed may
+      // already be recorded: staff must say they checked before another goes.
+      const key = recordKey("booking", bookingId);
+      const earlier = key ? unconfirmedRecordingFor(token, key) : null;
+      if (earlier && !(await confirmDespiteUnconfirmed("booking", formatMoney(earlier.amount)))) {
+        return;
+      }
 
+      setSaving(true);
+      const outcome = await recordPaymentGuarded({
+        token,
+        payableType: "booking",
+        payableId: bookingId,
+        amount: value,
+        receipt: receiptCheck.value,
+        acknowledgedUnconfirmed: earlier !== null,
+        send: () =>
+          recordBookingPayment(token, {
+            bookingId,
+            amount: value,
+            locationId,
+            customerId,
+            method: "in-store",
+            notes,
+            referenceNumber,
+            externalReference: receiptCheck.value,
+          }),
+      });
+
+      if (outcome.kind === "stale") return; // signed out or switched account meanwhile
+      if (outcome.kind === "blocked") {
+        const n = blockedNotice("booking");
+        Alert.alert(n.title, n.message);
+        return;
+      }
+      if (outcome.kind === "needsAcknowledgement") {
+        // Became unconfirmed while the prompt was open: ask again on the next tap.
+        Alert.alert(
+          "Earlier payment unconfirmed",
+          "An earlier payment on this booking could not be confirmed. Verify its payments, then submit again.",
+        );
+        return;
+      }
+      if (outcome.kind !== "recorded") {
+        // Not recorded, or not confirmed: say so, keep every value, and show the
+        // booking's current state so staff can check it.
+        const n = recordingNotice(outcome, "booking")!;
+        Alert.alert(n.title, n.message);
+        onProcessed();
+        return;
+      }
+
+      // Only a payment the server confirms it CREATED (201) may be added to the
+      // booking's amount paid. A matching existing payment (200) added nothing:
+      // adding this amount again would overstate what was paid.
+      if (!addsNewPayment(outcome)) {
+        const n = recordingNotice(outcome, "booking")!;
+        onProcessed();
+        onClose();
+        Alert.alert(n.title, n.message);
+        return;
+      }
+
+      await completeRecordedPayment(token, bookingId, value, recordedNote(outcome));
+    } finally {
+      inFlightRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  /** The booking update after a confirmed new payment (unchanged from before WS5). */
+  const completeRecordedPayment = async (
+    token: string,
+    id: number,
+    value: number,
+    note: string | null,
+  ) => {
+    try {
       // Send what was collected and let the server decide what that makes the
       // booking. The old `newAmountPaid >= totalAmount ? "paid" : "partial"`
       // was wrong twice over: no epsilon, so a fully settled booking that
@@ -123,35 +213,27 @@ export function ProcessPaymentSheet({
       // can be made correctly.
       const newAmountPaid = amountPaid + value;
       const liveStatus = (
-        await fetchBookingDetail(token, bookingId).catch(() => null)
+        await fetchBookingDetail(token, id).catch(() => null)
       )?.status;
       await updateBooking(
         token,
-        bookingId,
+        id,
         bookingUpdateAfterPayment(newAmountPaid, liveStatus ?? status),
       );
 
       onProcessed();
       onClose();
-      Alert.alert("Payment processed successfully!");
-    } catch (err) {
-      if (paid) {
-        onProcessed();
-        onClose();
-        Alert.alert(
-          "Payment recorded",
-          "The payment was saved, but the booking's payment status couldn't be updated. Refresh the booking to check it.",
-        );
-        return;
-      }
+      if (note) Alert.alert("Payment processed successfully!", note);
+      else Alert.alert("Payment processed successfully!");
+    } catch {
+      // The payment is recorded — a later failure must not read as a failed
+      // payment, or a retry from this sheet records it twice.
+      onProcessed();
+      onClose();
       Alert.alert(
-        "Payment failed",
-        err instanceof Error
-          ? err.message
-          : "Failed to process payment. Please try again.",
+        "Payment recorded",
+        `The payment was saved, but the booking's payment status couldn't be updated. Refresh the booking to check it.${note ? `\n\n${note}` : ""}`,
       );
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -222,6 +304,14 @@ export function ProcessPaymentSheet({
             In-Store
           </Text>
         </View>
+
+        {/* Receipt Number — from the terminal or register receipt (web 47b70b1). */}
+        <ReceiptNumberField
+          value={receipt}
+          onChangeText={setReceipt}
+          editable={!saving}
+          className="mt-4"
+        />
 
         {/* Notes */}
         <Text className="mt-4 mb-2 text-sm font-medium text-gray-700 dark:text-gray-200">

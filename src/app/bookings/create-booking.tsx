@@ -29,6 +29,7 @@ import { CallToBookSheet } from "../../components/ui/CallToBookSheet";
 import { EmailSuggestions } from "../../components/ui/EmailSuggestions";
 import { InputField } from "../../components/ui/InputField";
 import { OverlapOverrideModal } from "../../components/ui/OverlapOverrideModal";
+import { ReceiptNumberField } from "../../components/ui/ReceiptNumberField";
 import { Toast, type ToastType } from "../../components/ui/Toast";
 import { onlineStartsLost } from "../../lib/bookings/onlineSlotsLost";
 import {
@@ -99,6 +100,13 @@ import {
 } from "../../lib/payments/cardUtils";
 import { newCheckoutKey } from "../../lib/payments/checkoutKey";
 import { derivePaymentStatus } from "../../lib/payments/paymentState";
+import { checkReceiptNumber, receiptNumberError } from "../../lib/payments/receiptNumber";
+import { createdRecordingOutcome } from "../../lib/payments/recordingGuard";
+import {
+  createdRecordNotice,
+  recordedNote,
+  type RecordingOutcome,
+} from "../../lib/payments/recordingOutcome";
 import { rollbackBooking } from "../../lib/payments/rollback";
 import { useQrDataUri } from "../../lib/payments/useQrDataUri";
 import {
@@ -141,6 +149,7 @@ import {
   fetchAuthorizeNetPublicKey,
   PAYMENT_TYPE,
   processCardPayment,
+  recordPaymentGuarded,
   type AuthorizeNetPublicKey,
 } from "../../services/paymentsService";
 import {
@@ -748,6 +757,8 @@ const CreateBookingScreen = () => {
   const [paymentType, setPaymentType] = useState<PaymentType>("partial");
   const [customAmount, setCustomAmount] = useState("");
   const [inStoreAmount, setInStoreAmount] = useState("");
+  /** Receipt Number for the in-store payment recorded after the booking (spec 005). */
+  const [receiptInput, setReceiptInput] = useState("");
   const [sendEmail, setSendEmail] = useState(true);
   const [sendStaffEmail, setSendStaffEmail] = useState(true);
   const [cardNumber, setCardNumber] = useState("");
@@ -1889,6 +1900,14 @@ const CreateBookingScreen = () => {
       Alert.alert("Invalid amount", "Enter a valid custom payment amount.");
       return;
     }
+    // A Receipt Number the server would refuse is caught before the booking is
+    // created; a hidden one (another method, nothing due) is never sent.
+    const receiptShown = paymentMethod === "in-store" && dueNow > 0;
+    const receiptCheck = checkReceiptNumber(receiptShown ? receiptInput : "");
+    if (!receiptCheck.ok) {
+      Alert.alert("Receipt Number too long", receiptNumberError(receiptInput) ?? "");
+      return;
+    }
     const now = Date.now();
     if (now - lastSubmitAtRef.current < 3000) return;
     lastSubmitAtRef.current = now;
@@ -2070,19 +2089,32 @@ const CreateBookingScreen = () => {
       });
       const { id, referenceNumber, customerId } = created;
 
-      // Mirror the web: record the collected amount as a payment (in-store).
+      // Mirror the web: record the collected amount as a payment (in-store). The
+      // booking stands whatever happens here — but unlike the web, a payment that
+      // was not recorded (or not confirmed) is told to staff, never swallowed.
+      let recording: RecordingOutcome | null = null;
+      // never more than the total the server saved (web OnsiteBooking)
+      const recordedAmount = Math.min(freshAmountPaid, created.totalAmount);
       if (freshAmountPaid > 0 && paymentMethod === "in-store") {
-        try {
-          await recordBookingPayment(token, {
-            bookingId: id,
-            // never more than the total the server saved (web OnsiteBooking)
-            amount: Math.min(freshAmountPaid, created.totalAmount),
-            locationId: effectiveLocationId,
-            customerId: customerId ?? null,
-          });
-        } catch {
-          // Booking already created; a failed ledger write shouldn't block it.
-        }
+        const externalReference = receiptCheck.value;
+        const guarded = await recordPaymentGuarded({
+          token,
+          payableType: "booking",
+          payableId: id,
+          amount: recordedAmount,
+          receipt: externalReference,
+          send: () =>
+            recordBookingPayment(token, {
+              bookingId: id,
+              amount: recordedAmount,
+              locationId: effectiveLocationId,
+              customerId: customerId ?? null,
+              externalReference,
+            }),
+        });
+        // Signed out or switched account while this ran: nothing to tell this session.
+        if (guarded.kind === "stale") return;
+        recording = createdRecordingOutcome(guarded);
       }
 
       // Go by what the server saved, not what this screen computed (web OnsiteBooking): it may
@@ -2193,9 +2225,23 @@ const CreateBookingScreen = () => {
       checkoutKeyRef.current = newCheckoutKey();
 
       markBookingsStale();
-      Alert.alert("Booking created", `Reference: ${referenceNumber ?? id}`, [
-        { text: "Done", onPress: () => router.back() },
-      ]);
+      // The booking exists; its in-store payment may not be recorded. That is
+      // the last thing staff see here, and only "Done" leaves the screen.
+      const unrecorded = recording
+        ? createdRecordNotice(recording, {
+            createdTitle: "Booking created",
+            subject: "booking",
+            reference: referenceNumber ?? `#${id}`,
+            amountText: money(recordedAmount),
+          })
+        : null;
+      const note = recording ? recordedNote(recording) : null;
+      Alert.alert(
+        unrecorded?.title ?? "Booking created",
+        unrecorded?.message ??
+          `Reference: ${referenceNumber ?? id}${note ? `\n\n${note}` : ""}`,
+        [{ text: "Done", onPress: () => router.back() }],
+      );
     } catch (err) {
       // The server saw a conflict the page could not — a space taken, or a break added, since it
       // loaded. Open the same PIN gate rather than leave staff with an error they cannot act on.
@@ -3452,6 +3498,14 @@ const CreateBookingScreen = () => {
                     <Text className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                       Total: {money(displayTotal)} | Remaining: {money(balance)}
                     </Text>
+                    {dueNow > 0 && (
+                      <ReceiptNumberField
+                        value={receiptInput}
+                        onChangeText={setReceiptInput}
+                        editable={!submitting}
+                        className="mt-3"
+                      />
+                    )}
                   </View>
                 )}
 

@@ -31,6 +31,7 @@ import { CheckInBookingsTable } from "../components/ui/CheckInBookingsTable";
 import { CheckInWaiversTable } from "../components/ui/CheckInWaiversTable";
 import { DatePickerSheet } from "../components/ui/DatePickerSheet";
 import { LaunchKioskSheet } from "../components/ui/LaunchKioskSheet";
+import { ReceiptNumberField } from "../components/ui/ReceiptNumberField";
 import { Pagination } from "../components/ui/Pagination";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { ViewToggle, type ViewMode } from "../components/ui/ViewToggle";
@@ -689,6 +690,7 @@ export default function CheckInWaiversScreen() {
 
   const [showPayment, setShowPayment] = useState(false);
   const [amountInput, setAmountInput] = useState("");
+  const [receiptInput, setReceiptInput] = useState("");
 
   const outstanding = booking.reviewDetail
     ? Math.max(0, booking.reviewDetail.totalAmount - booking.reviewDetail.amountPaid)
@@ -696,6 +698,7 @@ export default function CheckInWaiversScreen() {
 
   const openPayment = () => {
     setAmountInput(outstanding > 0 ? outstanding.toFixed(2) : "");
+    setReceiptInput("");
     setShowPayment(true);
   };
 
@@ -705,11 +708,20 @@ export default function CheckInWaiversScreen() {
       Alert.alert("Invalid amount", "Enter a payment amount greater than 0.");
       return;
     }
-    const okPayment = await booking.addPayment(amount);
-    if (okPayment) {
-      setShowPayment(false);
-      Alert.alert("Payment recorded", `${money(amount)} was added to this booking.`);
+    // Anything but a confirmed recording was already explained by the hook;
+    // the sheet stays open with the amount and receipt as typed.
+    const result = await booking.addPayment(amount, receiptInput);
+    if (result.kind !== "recorded") return;
+    setShowPayment(false);
+    setReceiptInput("");
+    if (result.matchedExisting) {
+      Alert.alert("Already recorded", result.note ?? "");
+      return;
     }
+    Alert.alert(
+      "Payment recorded",
+      `${money(amount)} was added to this booking.${result.note ? `\n\n${result.note}` : ""}`,
+    );
   };
 
   /* ------------------------------------------------------- entity footer -- */
@@ -1983,7 +1995,8 @@ export default function CheckInWaiversScreen() {
       {/* Add Payment sheet */}
       <BottomSheet
         visible={showPayment}
-        onClose={() => setShowPayment(false)}
+        // Never dismissed mid-recording: the outcome and the typed values belong together.
+        onClose={() => !booking.paying && setShowPayment(false)}
         title="Add Payment"
       >
         <View className="px-6 pb-6">
@@ -2027,6 +2040,13 @@ export default function CheckInWaiversScreen() {
               style={{ paddingVertical: 0 }}
             />
           </View>
+
+          <ReceiptNumberField
+            value={receiptInput}
+            onChangeText={setReceiptInput}
+            editable={!booking.paying}
+            className="mt-4"
+          />
 
           <Pressable
             onPress={submitPayment}

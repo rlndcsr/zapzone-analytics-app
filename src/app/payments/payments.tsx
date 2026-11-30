@@ -57,6 +57,7 @@ import {
   runRefundFlow,
 } from "../../lib/payments/refundFlow";
 import { refundOutcomeNotice } from "../../lib/payments/refundOutcome";
+import { csvSafeCell, quoteCsvCell } from "../../lib/payments/receiptNumber";
 import { consumePaymentsStale } from "../../lib/paymentsStale";
 import { getCurrentUser, getToken } from "../../lib/session";
 import { createSingleFlight, type SingleFlight } from "../../lib/singleFlight";
@@ -405,6 +406,8 @@ const Payments = () => {
       const matchesSearch =
         !q ||
         p.reference.toLowerCase().includes(q) ||
+        // Receipt Number (spec 005, Q2): a Mobile addition — web search omits it.
+        (p.receiptNumber?.toLowerCase().includes(q) ?? false) ||
         (p.payableReference?.toLowerCase().includes(q) ?? false) ||
         p.customerName.toLowerCase().includes(q) ||
         p.customerEmail.toLowerCase().includes(q) ||
@@ -586,6 +589,7 @@ const Payments = () => {
       const header = [
         "Payment ID",
         "Transaction",
+        "Receipt #",
         "Type",
         "Reference",
         "Customer",
@@ -601,13 +605,16 @@ const Payments = () => {
         "Updated At",
         "Notes",
       ];
-      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      // The same per-cell quoting as before, now tested in lib/payments/receiptNumber.
+      const esc = quoteCsvCell;
       const when = (iso: string | null) =>
         formatDateTimeET(iso, { month: "short", showZone: false, fallback: "" });
       const lines = filtered.map((row) =>
         [
           row.id,
           row.reference,
+          // Export-only neutralisation: a formula-like receipt opens as text.
+          csvSafeCell(row.receiptNumber ?? ""),
           row.typeLabel,
           row.payableReference ?? "",
           row.customerName,
@@ -1490,6 +1497,9 @@ function PaymentDetailSheet({
             </View>
 
             <DetailRow icon="hash" label="Transaction" value={payment.reference} />
+            {!!payment.receiptNumber && (
+              <DetailRow icon="file" label="Receipt Number" value={payment.receiptNumber} />
+            )}
             <DetailRow icon="credit-card" label="Method" value={payment.methodLabel} />
             {!!payment.cardLabel && (
               <DetailRow icon="credit-card" label="Card" value={payment.cardLabel} />

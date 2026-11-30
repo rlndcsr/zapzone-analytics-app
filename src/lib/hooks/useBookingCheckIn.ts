@@ -12,6 +12,11 @@ import {
   type BookingDetail,
   type ScanBooking,
 } from "../../services/bookingsService";
+import { recordPaymentGuarded } from "../../services/paymentsService";
+import { checkReceiptNumber, receiptNumberError } from "../payments/receiptNumber";
+import { recordKey, unconfirmedRecordingFor } from "../payments/recordingGuard";
+import { blockedNotice, recordedNote, recordingNotice } from "../payments/recordingOutcome";
+import { confirmDespiteUnconfirmed } from "../payments/unconfirmedPrompt";
 import {
   checkInWaiver as checkInWaiverApi,
   fetchEntityWaivers,
@@ -90,6 +95,19 @@ function gateStatus(
   }
 }
 
+/** What Add Payment established; every non-recorded outcome was already shown to staff. */
+export type AddPaymentResult =
+  | {
+      kind: "recorded";
+      /** The server already held a matching payment and added nothing. */
+      matchedExisting: boolean;
+      /** The matching-payment or receipt-not-saved line, or null. */
+      note: string | null;
+    }
+  | { kind: "notRecorded" };
+
+const money = (n: number) => `$${n.toFixed(2)}`;
+
 export type UseBookingCheckIn = {
   phase: CheckInPhase;
   review: ScanBooking | null;
@@ -117,8 +135,12 @@ export type UseBookingCheckIn = {
   handleScan: (decoded: string, origin?: CheckInOrigin) => void;
   /** Approve → check the customer in (same as confirm). */
   confirm: () => void;
-  /** Record an in-store payment against the reviewed booking; returns success. */
-  addPayment: (amount: number) => Promise<boolean>;
+  /**
+   * Record an in-store payment (with an optional Receipt Number) against the
+   * reviewed booking. Anything but a confirmed recording has already been told
+   * to staff, and the form should keep its values.
+   */
+  addPayment: (amount: number, receipt: string) => Promise<AddPaymentResult>;
   /** Mark a connected waiver's participant as checked in, then refresh. */
   /** Resolves true once the check-in saved. */
   checkInWaiver: (waiverId: number) => Promise<boolean>;
@@ -156,6 +178,7 @@ export function useBookingCheckIn(): UseBookingCheckIn {
   const [origin, setOrigin] = useState<CheckInOrigin>("scan");
 
   const processingRef = useRef(false);
+  const payingRef = useRef(false);
   const mountedRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
   // Only the newest waivers load may fill the Waivers box (web parity:
@@ -343,68 +366,120 @@ export function useBookingCheckIn(): UseBookingCheckIn {
     }
   }, [review, busy, finishWithResult]);
 
-  // Record an in-store payment against the reviewed booking, then refresh the
-  // detail so the new Amount Paid / Payment Status show immediately.
+  // Re-read the reviewed booking so its Amount Paid / Payment Status are the
+  // server's. Resolves false when the read failed.
+  const refreshReviewed = useCallback(async (token: string, bookingId: number) => {
+    try {
+      const detail = await fetchBookingDetail(token, bookingId);
+      if (mountedRef.current) {
+        setReviewDetail(detail);
+        setReview((prev) =>
+          prev
+            ? {
+                ...prev,
+                amountPaid: detail.amountPaid,
+                paymentStatus: detail.paymentStatus,
+              }
+            : prev,
+        );
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Record an in-store payment against the reviewed booking through the shared
+  // recording guard (spec 005), then refresh the detail so the new Amount Paid /
+  // Payment Status show immediately — or, when the payment was not recorded or
+  // not confirmed, so staff can see where the booking stands.
   const addPayment = useCallback(
-    async (amount: number): Promise<boolean> => {
-      if (!reviewDetail || paying) return false;
+    async (amount: number, receipt: string): Promise<AddPaymentResult> => {
+      const notRecorded: AddPaymentResult = { kind: "notRecorded" };
+      // Synchronous: a second tap never starts a second recording.
+      if (!reviewDetail || payingRef.current) return notRecorded;
       if (!(amount > 0)) {
         Alert.alert("Invalid amount", "Enter a payment amount greater than 0.");
-        return false;
+        return notRecorded;
+      }
+      const receiptCheck = checkReceiptNumber(receipt);
+      if (!receiptCheck.ok) {
+        Alert.alert("Receipt Number too long", receiptNumberError(receipt) ?? "");
+        return notRecorded;
+      }
+      const token = getToken();
+      if (!token) {
+        Alert.alert("Session expired", "Please sign in again to add a payment.");
+        return notRecorded;
       }
 
-      setPaying(true);
+      const bookingId = reviewDetail.id;
+      const { locationId, customerId } = reviewDetail;
+      payingRef.current = true;
       try {
-        const token = getToken();
-        if (!token) {
-          Alert.alert("Session expired", "Please sign in again to add a payment.");
-          return false;
+        const key = recordKey("booking", bookingId);
+        const earlier = key ? unconfirmedRecordingFor(token, key) : null;
+        if (earlier && !(await confirmDespiteUnconfirmed("booking", money(earlier.amount)))) {
+          return notRecorded;
         }
 
-        await recordBookingPayment(token, {
-          bookingId: reviewDetail.id,
+        if (mountedRef.current) setPaying(true);
+        const outcome = await recordPaymentGuarded({
+          token,
+          payableType: "booking",
+          payableId: bookingId,
           amount,
-          locationId: reviewDetail.locationId,
-          customerId: reviewDetail.customerId,
+          receipt: receiptCheck.value,
+          acknowledgedUnconfirmed: earlier !== null,
+          send: () =>
+            recordBookingPayment(token, {
+              bookingId,
+              amount,
+              locationId,
+              customerId,
+              externalReference: receiptCheck.value,
+            }),
         });
 
-        // Reflect the new balance from the server. The payment is already saved,
-        // so a failed re-read must not report "Payment failed" — that invites a
-        // second, duplicate payment from the still-filled sheet.
-        try {
-          const detail = await fetchBookingDetail(token, reviewDetail.id);
-          if (mountedRef.current) {
-            setReviewDetail(detail);
-            setReview((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    amountPaid: detail.amountPaid,
-                    paymentStatus: detail.paymentStatus,
-                  }
-                : prev,
-            );
-          }
-        } catch {
+        if (outcome.kind === "stale") return notRecorded;
+        if (outcome.kind === "blocked") {
+          const n = blockedNotice("booking");
+          Alert.alert(n.title, n.message);
+          return notRecorded;
+        }
+        if (outcome.kind === "needsAcknowledgement") {
+          Alert.alert(
+            "Earlier payment unconfirmed",
+            "An earlier payment on this booking could not be confirmed. Verify its payments, then submit again.",
+          );
+          return notRecorded;
+        }
+
+        const refreshed = await refreshReviewed(token, bookingId);
+        if (outcome.kind !== "recorded") {
+          const n = recordingNotice(outcome, "booking")!;
+          Alert.alert(n.title, n.message);
+          return notRecorded;
+        }
+        // The payment is already saved, so a failed re-read must not report a
+        // failure — that invites a second, duplicate payment from the sheet.
+        if (!refreshed) {
           Alert.alert(
             "Payment recorded",
             "The payment was saved, but the updated balance couldn't be loaded. Reopen the booking to see it.",
           );
         }
-        return true;
-      } catch (err) {
-        const apiErr = err instanceof ApiError ? err : null;
-        Alert.alert(
-          "Payment failed",
-          apiErr?.message ??
-            "Unable to record the payment. Check your connection and try again.",
-        );
-        return false;
+        return {
+          kind: "recorded",
+          matchedExisting: outcome.matchedExisting,
+          note: recordedNote(outcome),
+        };
       } finally {
+        payingRef.current = false;
         if (mountedRef.current) setPaying(false);
       }
     },
-    [reviewDetail, paying],
+    [reviewDetail, refreshReviewed],
   );
 
   // Check a connected waiver's participant in, then refresh the waivers list so

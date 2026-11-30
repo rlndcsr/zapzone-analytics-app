@@ -1,6 +1,7 @@
 // TEMP: investigation instrumentation — see docs/MAX_UPDATE_DEPTH_DEBUG_REPORT.md
 import { authDebug } from "./debug/authDebug";
 import { isReportingEndpoint, reportClientError } from "./errorReporting";
+import { apiFailureReport } from "./reportRedaction";
 import {
   resolveFirstMediaPath,
   resolveMediaPath,
@@ -165,6 +166,19 @@ type RequestOptions = {
    */
   publicEndpoint?: boolean;
   /**
+   * The request body carries staff-entered reference data (a payment's receipt
+   * number), so a failure is reported to /api/client-errors with safe metadata
+   * only — status, error code, field names — never the server's message, which
+   * can quote that data back (spec 005, lib/reportRedaction).
+   */
+  redactErrorReport?: boolean;
+  /**
+   * Told the HTTP status of a successful reply, for the few callers whose
+   * contract distinguishes 2xx statuses (POST /api/payments: 201 created vs
+   * 200 matching payment already exists). The resolved value is unchanged.
+   */
+  onSuccessStatus?: (status: number) => void;
+  /**
    * Internal: set automatically when `apiRequest` retries itself after a
    * change-reason prompt, so a second 422 for the same request can never
    * prompt again. Never set this yourself.
@@ -183,6 +197,8 @@ export async function apiRequest<T>(
     token,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     publicEndpoint = false,
+    redactErrorReport = false,
+    onSuccessStatus,
     _reasonRetried = false,
     _acknowledgedBlockIds = [],
   }: RequestOptions = {},
@@ -278,15 +294,16 @@ export async function apiRequest<T>(
     // account and the server's account of it line up. The reporter throttles.
     // A blocked-period warning is a question for staff, not a failure (web parity).
     if (!isReportingEndpoint(path) && !blocked) {
-      reportClientError({
-        kind: "api",
-        status: response.status,
-        message:
-          (typeof data?.message === "string" && data.message) ||
-          `Request failed with status ${response.status}`,
-        action: `${method} ${path.split("?")[0]}`,
-        requestId: response.headers.get("x-request-id"),
-      });
+      reportClientError(
+        apiFailureReport({
+          status: response.status,
+          data,
+          method,
+          path,
+          requestId: response.headers.get("x-request-id"),
+          redact: redactErrorReport,
+        }),
+      );
     }
     // 401 → tear down once (idempotent) and swallow silently, so parallel 401s
     // cause no banners and one logout. 403 (role denial) still surfaces below.
@@ -319,6 +336,8 @@ export async function apiRequest<T>(
             token,
             timeoutMs,
             publicEndpoint,
+            redactErrorReport,
+            onSuccessStatus,
             _reasonRetried: true,
             _acknowledgedBlockIds,
           });
@@ -357,6 +376,8 @@ export async function apiRequest<T>(
         token,
         timeoutMs,
         publicEndpoint,
+        redactErrorReport,
+        onSuccessStatus,
         _reasonRetried,
         _acknowledgedBlockIds: acknowledged,
       });
@@ -373,5 +394,6 @@ export async function apiRequest<T>(
   // unauthenticated background calls, which aren't user activity).
   if (!publicEndpoint) void touchSession();
 
+  onSuccessStatus?.(response.status);
   return data as T;
 }

@@ -154,8 +154,21 @@ import {
   PAYMENT_TYPE,
   processCardPayment,
   recordPayment,
+  recordPaymentGuarded,
   type AuthorizeNetPublicKey,
 } from "../../services/paymentsService";
+import {
+  checkReceiptNumber,
+  orderCashPaymentInput,
+  receiptNumberError,
+} from "../../lib/payments/receiptNumber";
+import { createdRecordingOutcome } from "../../lib/payments/recordingGuard";
+import {
+  createdRecordNotice,
+  recordedNote,
+  type RecordingOutcome,
+} from "../../lib/payments/recordingOutcome";
+import { ReceiptNumberField } from "../../components/ui/ReceiptNumberField";
 import {
   checkoutTicketOrder,
   quoteTicketOrder,
@@ -531,6 +544,8 @@ const CreatePurchaseScreen = () => {
   const [quantity, setQuantity] = useState(1);
   const [discount, setDiscount] = useState("0");
   const [amountPaid, setAmountPaid] = useState("0");
+  /** Receipt Number for a bulk order's in-store payment (spec 005; single sales: D3). */
+  const [receiptInput, setReceiptInput] = useState("");
   const [notes, setNotes] = useState("");
   const [addonQty, setAddonQty] = useState<Record<number, number>>({});
   const [scheduledDate, setScheduledDate] = useState("");
@@ -1301,6 +1316,11 @@ const CreatePurchaseScreen = () => {
   }
   if (!customerReady) orderBlockers.push("Enter the customer name.");
   if (cardBlocker) orderBlockers.push(cardBlocker);
+  // The order's cash leg carries the Receipt Number; a value the server would
+  // refuse is caught before the order is created (spec 005).
+  const orderReceiptShown = orderMode && paymentMethod === "in-store";
+  const orderReceiptError = orderReceiptShown ? receiptNumberError(receiptInput) : null;
+  if (orderReceiptError) orderBlockers.push(orderReceiptError);
 
   /**
    * The same list for a single purchase, in the web's order (`submitBlockers`
@@ -1383,6 +1403,8 @@ const CreatePurchaseScreen = () => {
       return;
     }
 
+    /** The cash leg's recording outcome, when there is one (spec 005). */
+    let cashRecording: RecordingOutcome | null = null;
     const isCardPayment = paymentMethod === "authorize.net";
     if (isCardPayment && cardEntryRequired) {
       const reason = cardPreflightError();
@@ -1531,27 +1553,45 @@ const CreatePurchaseScreen = () => {
       const typed = Number(amountPaid);
       const collected =
         typed > 0 ? Math.min(typed, order.totalAmount) : order.totalAmount;
-      try {
-        await recordPayment(token, {
-          payable_id: order.id,
-          payable_type: PAYMENT_TYPE.TICKET_ORDER,
-          amount: collected,
-          method: "in-store",
-          status: "completed",
-          location_id: order.locationId,
-          customer_id: selectedCustomerId ?? undefined,
-          notes: `Collected at creation for order ${order.referenceNumber}`,
-        });
-      } catch {
+      // Checked before the order was created (orderBlockers); shown = sent.
+      const receiptCheck = checkReceiptNumber(receiptInput);
+      const externalReference = receiptCheck.ok ? receiptCheck.value : null;
+      const guarded = await recordPaymentGuarded({
+        token,
+        payableType: "ticket_order",
+        payableId: order.id,
+        amount: collected,
+        receipt: externalReference,
+        send: () =>
+          recordPayment(
+            token,
+            orderCashPaymentInput({
+              orderId: order.id,
+              amount: collected,
+              locationId: order.locationId,
+              customerId: selectedCustomerId,
+              referenceNumber: order.referenceNumber,
+              externalReference,
+            }),
+          ),
+      });
+      // Signed out or switched account while this ran: nothing to tell this session.
+      if (guarded.kind === "stale") return;
+      cashRecording = createdRecordingOutcome(guarded);
+      const unrecorded = createdRecordNotice(cashRecording, {
+        createdTitle: "Order created",
+        subject: "order",
+        reference: order.referenceNumber,
+        amountText: money(collected),
+      });
+      if (unrecorded) {
         // The order exists and must not be rolled back over a bookkeeping
-        // failure — staff finish it from Payments (web parity).
+        // problem — staff check or finish it from the order (web parity).
         checkoutKeyRef.current = { key: newCheckoutKey(), attempt: null };
         markOrderListsStale();
-        Alert.alert(
-          "Order created, payment not recorded",
-          `Order ${order.referenceNumber} was created, but recording the ${money(collected)} payment failed. Record it against the order from Payments.`,
-          [{ text: "OK", onPress: () => router.back() }],
-        );
+        Alert.alert(unrecorded.title, unrecorded.message, [
+          { text: "OK", onPress: () => router.back() },
+        ]);
         return;
       }
     }
@@ -1562,13 +1602,14 @@ const CreatePurchaseScreen = () => {
       giftCard && isCardPayment && orderChargeAmount !== order.totalAmount
         ? ` (${money(orderChargeAmount)} charged · gift card covered ${money(order.totalAmount - orderChargeAmount)})`
         : "";
+    const recordingNote = cashRecording ? recordedNote(cashRecording) : null;
     Alert.alert(
       "Order created",
       `${order.referenceNumber}\n${money(order.totalAmount)}${chargedNote} · ${items.length} item${items.length > 1 ? "s" : ""}${
         paymentMethod === "paylater"
           ? "\nNothing collected — payment is due later."
           : ""
-      }`,
+      }${recordingNote ? `\n\n${recordingNote}` : ""}`,
       [{ text: "OK", onPress: () => router.back() }],
     );
   };
@@ -2382,6 +2423,17 @@ const CreatePurchaseScreen = () => {
                   keyboardType="decimal-pad"
                   containerClassName="mb-4"
                 />
+
+                {/* Receipt Number — a bulk order's in-store payment only; a single
+                    sale's payment travels inside the sale and can't carry one (D3). */}
+                {orderReceiptShown && (
+                  <ReceiptNumberField
+                    value={receiptInput}
+                    onChangeText={setReceiptInput}
+                    editable={!submitting}
+                    className="mb-4"
+                  />
+                )}
 
                 <FieldLabel>Notes</FieldLabel>
                 <View className="rounded-lg border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 py-3">

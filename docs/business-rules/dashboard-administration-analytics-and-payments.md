@@ -381,6 +381,46 @@
 - **Verification:** Test-backed (`src/lib/payments/refundOutcome.test.ts`, `refundFlow.test.ts`). Device verification required.
 - **Open questions:** None. Backend concerns: KL-PAYMENT-007 and KL-PAYMENT-008.
 
+### BR-PAYMENT-011 — A counter payment may carry the receipt number from the terminal or register
+- **Rule:** The six flows that record an in-store payment through `POST /api/payments` offer an optional **Receipt Number**:
+  - Process Payment, check-in Add Payment, Create Booking (in-store), Manual Booking (in-store), the bulk order's cash leg, and the ticket order's Record payment.
+  - It is trimmed. A blank value isn't sent, and the request is then exactly what it was before.
+  - It may be at most 100 characters, counted as the server counts them (Unicode code points). A longer value is refused with an inline error before **any** request, including the booking or order create, and is never truncated.
+  - It is sent as `external_reference` only while its field is shown; a value left behind by switching the payment method is never sent.
+  - It is never written to notes, error reports, logs or storage.
+
+  Payments shows it in the detail ("Receipt Number"), in a default-visible "Receipt #" column, in search (over the loaded rows), and in the CSV. Formula-like values (`=`, `+`, `-`, `@`, tab or CR first, after any leading whitespace or control characters) get a leading apostrophe **in the CSV only**.
+- **Workflow:** The six flows above; Payments list, detail, search and export.
+- **Enforcement layer:** Backend validates (`nullable|string|max:100`, trimmed) and refuses a repeat on the same booking or order (409 `DUPLICATE_RECEIPT`). Mobile handles presentation, pre-validation and privacy.
+- **Evidence:** `src/lib/payments/receiptNumber.ts`; `src/components/ui/ReceiptNumberField.tsx`; `src/services/bookingsService.ts` (`recordBookingPayment`); `src/services/paymentsService.ts` (`recordPayment`, `PaymentRow.receiptNumber`); `src/components/ui/PaymentsTable.tsx`; `src/app/payments/payments.tsx`; `zapzone-backend@2bbd0fa` `PaymentController::store` L177–181, L253–266.
+- **Exceptions:**
+  - Single attraction and event in-store sales can't carry it (approved decision D3; KL-PAYMENT-016).
+  - Card payments don't carry it.
+  - Search including it is a Mobile addition; Web's search omits it.
+- **Verification:** Test-backed (`src/lib/payments/receiptNumber.test.ts`: validation, Unicode limit, hidden values, frozen request bodies for all six flows, CSV). Device and integration checks pending (specs/005 quickstart).
+- **Open questions:** None. Backend concerns: KL-PAYMENT-011 and KL-PAYMENT-012.
+
+### BR-PAYMENT-012 — A recorded payment is reported only as the server confirmed it
+- **Rule:** Every counter-payment recording is classified from the server's answer alone:
+  - **recorded:** `success: true` with a payment `data.id`, and every echoed identity field (`payable_type`, `payable_id`, `amount`, `method`, `status`, `external_reference`) agrees with what was sent. HTTP **201** means a new payment. **200** means a matching existing payment: "A matching payment already exists. No new payment was added.", decided by the status (via `apiRequest`'s `onSuccessStatus`), never by the wording. Only a confirmed new payment lets Process Payment send its booking update that adds the amount (`addsNewPayment`). Any other or missing status, or a message contradicting the status, is unknown.
+  - **not recorded:** 403 `{success:false, message}` or 422 `{message, errors}`, both returned before the server writes.
+  - **receipt already recorded:** 409 with top-level `error_code: "DUPLICATE_RECEIPT"`. Never treated as proof that this payment was recorded.
+  - **unknown:** everything else (timeouts, any 5xx, other statuses, malformed or contradictory success replies).
+
+  No copy says "failed", "declined" or "not charged" — the money was collected at the counter. Nothing is retried automatically and no checkout is suggested again. Rejected, duplicate and unknown outcomes keep the form's values. Create Booking, Manual Booking and bulk orders report "<record> created, payment not recorded / not added / not confirmed" with the reference and amount, instead of plain success.
+
+  One recording runs at a time per booking or order across all six flows, per session (Feature 002's single-flight helper). An unknown outcome marks the record, and the next recording on it needs an explicit "Record anyway". The mark is advisory and never claims the earlier payment was reconciled. Refreshes, the acknowledgement alone, later rejections, duplicates, matching replies and unknowns (which keep the original mark) never clear it. Only an acknowledged attempt that confirms a new payment drops it. A reply that arrives after a sign-out or account switch is ignored.
+
+  Failure reports for these requests carry only the status and allowlisted request-field names (no server message, code or other key), and any `DUPLICATE_RECEIPT` reply is reported as "Duplicate receipt refused".
+- **Workflow:** The six flows in BR-PAYMENT-011.
+- **Enforcement layer:** Mobile UI and client logic (presentation and client-side protection). The Backend decides the outcome.
+- **Evidence:** `src/lib/payments/recordingOutcome.ts`; `src/lib/payments/recordingGuard.ts`; `src/lib/payments/unconfirmedPrompt.ts`; `src/lib/reportRedaction.ts`; `src/lib/api.ts` (`redactErrorReport`); `src/services/paymentsService.ts` (`recordPaymentGuarded`); the six flow screens; `zapzone-backend@2bbd0fa` `PaymentController::store`, `EnsureStaff`, `ScopesByAuthUser`.
+- **Exceptions:**
+  - Unlike Web, Create Booking and Manual Booking no longer hide a failed recording.
+  - The protection is per device and per session (KL-PAYMENT-017).
+- **Verification:** Test-backed (`recordingOutcome.test.ts`, `recordingGuard.test.ts`, `src/lib/reportRedaction.test.ts`). Screen wiring checked by type checks and review. Device and integration checks pending (specs/005 quickstart).
+- **Open questions:** None. Backend concerns: KL-PAYMENT-011, KL-PAYMENT-013, KL-PAYMENT-014, KL-PAYMENT-015 and KL-SEC-008; Process Payment's booking update semantics: KL-PAYMENT-018.
+
 ## App update
 
 ### BR-UPDATE-001 — Block vs prompt rule

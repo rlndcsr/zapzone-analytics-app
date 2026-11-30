@@ -98,6 +98,7 @@ function typeIcon(typeLabel: string): FeatherName {
 export const PAYMENT_COLUMN_META: ColumnMeta[] = [
   { key: "paymentId", label: "Payment ID", group: "Identifiers", lockVisible: false },
   { key: "transaction", label: "Transaction", group: "Identifiers", lockVisible: true },
+  { key: "receipt", label: "Receipt #", group: "Identifiers", lockVisible: false },
   { key: "type", label: "Type", group: "Source", lockVisible: false },
   { key: "customer", label: "Customer", group: "Customer", lockVisible: false },
   { key: "amount", label: "Amount", group: "Payment", lockVisible: false },
@@ -115,6 +116,7 @@ export const PAYMENT_COLUMN_META: ColumnMeta[] = [
 /** Columns shown before the user touches the Columns picker (matches the web). */
 export const DEFAULT_PAYMENT_COLUMNS = [
   "transaction",
+  "receipt",
   "type",
   "customer",
   "amount",
@@ -195,6 +197,18 @@ function buildColumns(
           </View>
         );
       },
+    },
+    // Web 47b70b1 "Receipt #": the register/terminal receipt staff entered.
+    receipt: {
+      key: "receipt",
+      label: "Receipt #",
+      width: 140,
+      render: (p) => (
+        // Only font-mono varies; the dark-mode classes stay constant on this element.
+        <Text numberOfLines={1} className={p.receiptNumber ? `${CELL_TEXT} font-mono` : CELL_TEXT}>
+          {p.receiptNumber ?? "—"}
+        </Text>
+      ),
     },
     type: {
       key: "type",

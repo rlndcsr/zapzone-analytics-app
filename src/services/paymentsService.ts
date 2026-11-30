@@ -11,6 +11,22 @@ import { tokenizeCardWithAccept } from "../lib/payments/acceptTokenize";
 import { checkoutTokenFor } from "../lib/payments/checkoutTokens";
 import { executeRefund } from "../lib/payments/refundFlow";
 import type { RefundOutcome } from "../lib/payments/refundOutcome";
+import {
+  receiptNumberOf,
+  ticketOrderPaymentBody,
+  type TicketOrderPaymentInput,
+} from "../lib/payments/receiptNumber";
+import {
+  type GuardedOutcome,
+  recordKey,
+  recordWithGuard,
+} from "../lib/payments/recordingGuard";
+import type {
+  RecordablePayable,
+  RecordingFailure,
+  RecordingReply,
+} from "../lib/payments/recordingOutcome";
+import { getToken } from "../lib/session";
 
 /** Payment lifecycle status (backend `status` column). */
 export type PaymentStatus =
@@ -60,6 +76,8 @@ export type PaymentRow = {
   signatureImage: string | null;
   /** null when the payment predates terms capture. */
   termsAccepted: boolean | null;
+  /** The register/terminal Receipt Number staff entered (`external_reference`); null when none. */
+  receiptNumber: string | null;
 };
 
 type RawPayable = {
@@ -89,6 +107,8 @@ type RawPayment = {
   notes?: string | null;
   signature_image?: string | null;
   terms_accepted?: boolean | null;
+  /** Receipt Number (Backend 2bbd0fa); absent on older servers. */
+  external_reference?: unknown;
   card_type?: string | null;
   card_last_four?: string | null;
   card_label?: string | null;
@@ -298,6 +318,7 @@ function mapPayment(raw: RawPayment): PaymentRow {
     updatedAt: raw.updated_at ?? null,
     signatureImage: raw.signature_image?.trim() || null,
     termsAccepted: raw.terms_accepted ?? null,
+    receiptNumber: receiptNumberOf(raw.external_reference),
   };
 }
 
@@ -724,33 +745,86 @@ export function declineMessage(
   return `Payment could not be processed. ${cancelled} Please check the card details and try again.`;
 }
 
-/** POST /api/payments body for money taken at the counter (web `createPayment`). */
-export type RecordPaymentInput = {
-  payable_id: number;
-  payable_type: PaymentPayableType;
-  amount: number;
-  /** The counter methods; a card goes through {@link processCardPayment}. */
-  method: "cash" | "in-store";
-  status?: "pending" | "completed";
-  location_id?: number;
-  customer_id?: number;
-  notes?: string;
-};
+/**
+ * POST /api/payments body for money taken at the counter on a ticket order
+ * (web `createPayment`); built by lib/payments/receiptNumber's
+ * `orderCashPaymentInput` / `orderVenuePaymentInput`.
+ */
+export type RecordPaymentInput = TicketOrderPaymentInput;
 
 /**
  * POST /api/payments — records a payment the gateway was not involved in, which
  * is how an in-store ticket order gets its money booked against it. Distinct
  * from {@link chargePayment}: nothing is tokenized and nothing is charged, the
  * row simply states what was collected.
+ *
+ * Resolves the reply body for the caller to classify; a failure is reported
+ * without the server's message, which can quote the receipt number back.
  */
 export async function recordPayment(
   token: string,
   input: RecordPaymentInput,
-): Promise<void> {
-  await apiRequest("/api/payments", {
+): Promise<RecordingReply> {
+  let status: number | null = null;
+  const body = await apiRequest<unknown>("/api/payments", {
     method: "POST",
     token,
-    body: { currency: "USD", status: "completed", ...input },
+    body: ticketOrderPaymentBody(input),
+    redactErrorReport: true,
+    onSuccessStatus: (s) => {
+      status = s;
+    },
+  });
+  return { status, body };
+}
+
+/** An `apiRequest` failure as the recording classifier sees it (null = not an API failure). */
+export function describeRecordingError(err: unknown): RecordingFailure {
+  if (!(err instanceof ApiError)) return null;
+  // On a transport failure `body` holds the original exception, not a reply.
+  return { status: err.status, body: err.status === 0 ? undefined : err.body };
+}
+
+/**
+ * Records one counter payment through the shared guard (spec 005, F3): one
+ * attempt per booking/order per session, an unconfirmed earlier attempt must be
+ * acknowledged first, and a reply that lands after a sign-out or account
+ * switch is "stale". Never throws and never retries — `send` is called at most
+ * once.
+ */
+export function recordPaymentGuarded(params: {
+  token: string;
+  payableType: RecordablePayable;
+  payableId: number;
+  amount: number;
+  /** The checked, trimmed receipt number being sent, or null. */
+  receipt: string | null;
+  acknowledgedUnconfirmed?: boolean;
+  send: () => Promise<RecordingReply>;
+}): Promise<GuardedOutcome> {
+  const key = recordKey(params.payableType, params.payableId);
+  if (key === null) {
+    // Nothing is sent for a record without a valid id, so nothing was recorded.
+    return Promise.resolve({
+      kind: "rejected",
+      reason: "This record couldn't be identified, so the payment was not sent.",
+    });
+  }
+  const { token } = params;
+  return recordWithGuard({
+    owner: token,
+    key,
+    expected: {
+      payableType: params.payableType,
+      payableId: params.payableId,
+      amount: params.amount,
+      method: "in-store",
+      receipt: params.receipt,
+    },
+    acknowledgedUnconfirmed: params.acknowledgedUnconfirmed,
+    send: params.send,
+    describeError: describeRecordingError,
+    isOwnerCurrent: () => getToken() === token,
   });
 }
 

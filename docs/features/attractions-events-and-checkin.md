@@ -170,6 +170,18 @@
 
 ---
 
+## Counter payments with a Receipt Number (spec 005)
+
+- **Where:**
+  - the bulk order's in-store cash leg in Create Purchase (order mode only, after Amount Paid);
+  - the ticket order's **Record payment** on order details (the field sits above the action row, and the confirmation dialog repeats the exact amount and receipt that will be sent);
+  - check-in's **Add Payment** sheet (below the amount).
+- **Not here:** single in-store attraction and event sales carry their payment inside the sale, so they can't carry a receipt (approved decision D3, KL-PAYMENT-016).
+- **Rules:** BR-PAYMENT-011 (the field) and BR-PAYMENT-012 (outcomes and protection).
+  - A bulk order whose cash leg wasn't recorded or confirmed reports "Order created, payment not recorded / not added / not confirmed", with the reference and amount, and points to the order's Record payment action.
+  - Record payment's order reload now runs apart from the recording, so a failed reload can't turn a recorded payment into an error.
+  - Check-in's Add Payment sheet can't be dismissed while recording, and stays open with its values unless the payment was recorded.
+
 ## Events hub
 
 - **Purpose:** Landing hub for events.

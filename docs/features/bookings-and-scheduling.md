@@ -226,6 +226,16 @@
   (`columnKeysFor`, `mergeConflictsById`), `src/lib/calendar/dayGrid.ts`, `src/lib/calendar/dayGridSlots.ts`,
   `src/lib/bookings/bookingSync.ts`, `src/app/bookings/edit-booking.tsx`, `src/components/ui/ChangeLocationSheet.tsx`.
 
+## Booking payments: Receipt Number and recording outcomes (spec 005)
+
+- **Where:** Process Payment (`ProcessPaymentSheet`, from the Bookings list `$` and the booking quick view), Create Booking (in-store, in the In-Store Payment box when something is due), and Manual Booking (in-store with an amount paid, after the Amount Paid row). Check-in's Add Payment is in `attractions-events-and-checkin.md`.
+- **Receipt Number:** an optional field (`ReceiptNumberField`), sent as `external_reference` (BR-PAYMENT-011). Over 100 characters is refused before the booking is created.
+- **Outcomes** (BR-PAYMENT-012):
+  - **Process Payment** keeps its success copy. A rejected, duplicate or unknown outcome keeps the sheet open with its values and refreshes the booking. After the first submission the amount is no longer re-seeded.
+  - **Matching existing payment:** "A matching payment already exists. No new payment was added." The booking update is **not** sent.
+  - **Create Booking / Manual Booking** no longer swallow a failed recording (Web still does). The final alert becomes "Booking created/recorded, payment not recorded / not added / not confirmed", with the reference and amount. The booking may show the amount as paid with no payment record (KL-PAYMENT-015), so an administrator reconciles it. There is no retry action, and the booking is kept.
+- **Protection:** one recording per booking at a time across all entry points. After an unknown outcome, the next recording on that booking needs an explicit "Record anyway" (session-only, KL-PAYMENT-017).
+
 ## Cross-cutting prompts (change reason, blocked period, overlap override)
 
 - **Change reason:** any non-public request answered `422` with `errors.change_reason` (and no reason in the body) triggers `requestChangeReason` → `ChangeReasonHost` (bottom sheet with presets from `GET /api/bookings/change-reason-options`, min 3 chars) → one automatic retry with `change_reason`. The reason is kept on the thrown `ApiError` so a caller's own retry does not re-ask. (`src/lib/api.ts` `apiRequest`; `src/lib/changeReasonPrompt.ts`; `src/components/ui/ChangeReasonModal.tsx`.)

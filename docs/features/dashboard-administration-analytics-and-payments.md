@@ -392,12 +392,19 @@ Backend authorization for every `/api/users*` route (verified): route group `aut
     - **Advisory retry warning:** after an unknown outcome, that payment's next Refund confirmation adds a warning, keyed by account and payment, held in memory for the screen session, and cleared only by a later confirmed refund or void. It never blocks.
     - **Duplicate confirmations and stale sessions:** a session-owned single-flight guard (`src/lib/singleFlight.ts`) stops duplicate confirmations. A late answer for a session that has ended shows nothing.
     - **Unchanged:** Void, Manual refund and Delete (`runAction`) are unchanged.
+  - **Receipt Number (spec 005, 2026-12-01):** `PaymentRow.receiptNumber` (from `external_reference`, Backend `2bbd0fa`) appears:
+    - in the detail as "Receipt Number" (only when present);
+    - as a default-visible "Receipt #" table column (Web parity);
+    - in search, over the loaded rows (every page up to the existing page cap; a Mobile addition, Web's search omits it);
+    - as a "Receipt #" CSV column after "Transaction". Formula-like values get a leading apostrophe in the export only (`csvSafeCell`); the CSV's quoting is unchanged (`quoteCsvCell`, moved verbatim).
+
+    Historical payments without one show "—". Deleted Payments is unchanged. Recording it: BR-PAYMENT-011/012.
 - **Data sources:** `src/services/paymentsService.ts` — GET `/api/payments`, GET `/api/payments/trashed`, PATCH `/api/payments/{id}/refund|manual-refund|void|restore`, DELETE `/api/payments/{id}`, DELETE `/api/payments/{id}/force-delete`, GET `/api/payments/{id}/invoice`, GET `/api/payments/invoices/export`, GET `/api/payments/package-invoices/export`, POST `/api/payments` (record a non-gateway payment).
-- **Validation & business rules:** BR-PAYMENT-006 … BR-PAYMENT-008, BR-PAYMENT-010.
+- **Validation & business rules:** BR-PAYMENT-006 … BR-PAYMENT-008, BR-PAYMENT-010 … BR-PAYMENT-012.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/payments/Payments.tsx`, `ViewPayment.tsx` — **Partial / Not assessed** (eligibility functions are documented as web ports).
 - **Platform-specific behaviour:** PDFs/CSV written to `cacheDirectory` and shared via `expo-sharing`.
-- **Tests:** `src/lib/payments/payableRoute.test.ts`, `cardLabel.test.ts`, `paymentState.test.ts` (display/state helpers); `refundOutcome.test.ts`, `refundFlow.test.ts`, `src/lib/singleFlight.test.ts` (refund outcome, request, feedback order, retry warning, duplicate guard). `canRefund`/`canVoid`/`canManualRefund` live in a service and are untested.
-- **Known limitations:** KL-PAYMENT-003, KL-PAYMENT-005, KL-PAYMENT-007 to KL-PAYMENT-010.
+- **Tests:** `src/lib/payments/payableRoute.test.ts`, `cardLabel.test.ts`, `paymentState.test.ts` (display/state helpers); `refundOutcome.test.ts`, `refundFlow.test.ts`, `src/lib/singleFlight.test.ts` (refund outcome, request, feedback order, retry warning, duplicate guard); `receiptNumber.test.ts` (Receipt Number, CSV cell and quoting, frozen request bodies), `recordingOutcome.test.ts`, `recordingGuard.test.ts`, `src/lib/reportRedaction.test.ts` (spec 005). `canRefund`/`canVoid`/`canManualRefund` live in a service and are untested.
+- **Known limitations:** KL-PAYMENT-003, KL-PAYMENT-005, KL-PAYMENT-007 to KL-PAYMENT-018, KL-SEC-007 to KL-SEC-009.
 - **Source references:** `src/app/payments/*.tsx`; `src/services/paymentsService.ts` (`canRefund`, `canVoid`, `canManualRefund`, `invoiceUrl`, `packageInvoicesUrl`); `src/components/ui/{PaymentFiltersSheet,PaymentsTable,PaymentStatusBadge}.tsx`; `src/lib/paymentsStale.ts`.
 
 ---

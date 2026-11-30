@@ -70,6 +70,7 @@ import { CallToBookCard } from "../../components/ui/CallToBookCard";
 import { CallToBookSheet } from "../../components/ui/CallToBookSheet";
 import { EmailSuggestions } from "../../components/ui/EmailSuggestions";
 import { OverlapOverrideModal } from "../../components/ui/OverlapOverrideModal";
+import { ReceiptNumberField } from "../../components/ui/ReceiptNumberField";
 import {
   clampAddOnQuantity,
   DEFAULT_MAX_QUANTITY,
@@ -108,6 +109,13 @@ import { newCheckoutKey } from "../../lib/payments/checkoutKey";
 import { rollbackBooking } from "../../lib/payments/rollback";
 import { useQrDataUri } from "../../lib/payments/useQrDataUri";
 import { derivePaymentStatus } from "../../lib/payments/paymentState";
+import { checkReceiptNumber, receiptNumberError } from "../../lib/payments/receiptNumber";
+import { createdRecordingOutcome } from "../../lib/payments/recordingGuard";
+import {
+  createdRecordNotice,
+  recordedNote,
+  type RecordingOutcome,
+} from "../../lib/payments/recordingOutcome";
 import {
   isStaffLoginRefusal,
   STAFF_LOGIN_REFUSED,
@@ -125,6 +133,7 @@ import {
   fetchAuthorizeNetPublicKey,
   PAYMENT_TYPE,
   processCardPayment,
+  recordPaymentGuarded,
   type AuthorizeNetPublicKey,
 } from "../../services/paymentsService";
 import { isLowRemaining, isSoldOut } from "../../lib/ticketLimits";
@@ -487,6 +496,8 @@ const ManualBookingScreen = () => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("in-store");
   const [totalAmountOverride, setTotalAmountOverride] = useState("");
   const [amountPaidOverride, setAmountPaidOverride] = useState("");
+  /** Receipt Number for the in-store payment recorded after the booking (spec 005). */
+  const [receiptInput, setReceiptInput] = useState("");
   const [notes, setNotes] = useState("");
   const [sendEmail, setSendEmail] = useState(true);
   const [sendEmailToStaff, setSendEmailToStaff] = useState(true);
@@ -1396,6 +1407,14 @@ const ManualBookingScreen = () => {
       Alert.alert("Missing location", "Could not determine the booking location.");
       return;
     }
+    // A Receipt Number the server would refuse is caught before the booking is
+    // created; a hidden one (another method, nothing paid) is never sent.
+    const receiptShown = paymentMethod === "in-store" && finalAmountPaid > 0;
+    const receiptCheck = checkReceiptNumber(receiptShown ? receiptInput : "");
+    if (!receiptCheck.ok) {
+      Alert.alert("Receipt Number too long", receiptNumberError(receiptInput) ?? "");
+      return;
+    }
     const token = getToken();
     if (!token) {
       Alert.alert("Not authenticated", "Please sign in again.");
@@ -1615,18 +1634,31 @@ const ManualBookingScreen = () => {
 
       const { id, referenceNumber, customerId } = await createBooking(token, bookingInput);
 
-      // Record the collected amount as an in-store payment (matches the web).
-      if (paidNow > 0 && paymentMethod === "in-store") {
-        try {
-          await recordBookingPayment(token, {
-            bookingId: id,
-            amount: paidNow,
-            locationId: effectiveLocationId,
-            customerId: customerId ?? null,
-          });
-        } catch {
-          // Booking is already created; a failed ledger write shouldn't block it.
-        }
+      // Record the collected amount as an in-store payment (matches the web). The
+      // booking stands whatever happens here — but unlike the web, a payment that
+      // was not recorded (or not confirmed) is told to staff, never swallowed.
+      let recording: RecordingOutcome | null = null;
+      const recordedAmount = paidNow;
+      if (recordedAmount > 0 && paymentMethod === "in-store") {
+        const externalReference = receiptCheck.value;
+        const guarded = await recordPaymentGuarded({
+          token,
+          payableType: "booking",
+          payableId: id,
+          amount: recordedAmount,
+          receipt: externalReference,
+          send: () =>
+            recordBookingPayment(token, {
+              bookingId: id,
+              amount: recordedAmount,
+              locationId: effectiveLocationId,
+              customerId: customerId ?? null,
+              externalReference,
+            }),
+        });
+        // Signed out or switched account while this ran: nothing to tell this session.
+        if (guarded.kind === "stale") return;
+        recording = createdRecordingOutcome(guarded);
       }
 
       if (chargesCard) {
@@ -1704,9 +1736,22 @@ const ManualBookingScreen = () => {
       checkoutKeyRef.current = newCheckoutKey();
 
       markBookingsStale();
+      // The booking exists; its in-store payment may not be recorded. That is
+      // the last thing staff see here, and only "Done" leaves the screen.
+      const createdTitle = bookingMode === "standard" ? "Booking created" : "Booking recorded";
+      const unrecorded = recording
+        ? createdRecordNotice(recording, {
+            createdTitle,
+            subject: "booking",
+            reference: referenceNumber ?? `#${id}`,
+            amountText: money(recordedAmount),
+          })
+        : null;
+      const note = recording ? recordedNote(recording) : null;
       Alert.alert(
-        bookingMode === "standard" ? "Booking created" : "Booking recorded",
-        `Reference: ${referenceNumber ?? id}`,
+        unrecorded?.title ?? createdTitle,
+        unrecorded?.message ??
+          `Reference: ${referenceNumber ?? id}${note ? `\n\n${note}` : ""}`,
         [{ text: "Done", onPress: () => router.back() }],
       );
     } catch (err) {
@@ -3098,6 +3143,16 @@ const ManualBookingScreen = () => {
                     )}
                   </View>
                 </View>
+
+                {/* Receipt Number — only for an in-store payment that is recorded. */}
+                {paymentMethod === "in-store" && finalAmountPaid > 0 && (
+                  <ReceiptNumberField
+                    value={receiptInput}
+                    onChangeText={setReceiptInput}
+                    editable={!submitting}
+                    className="mt-3"
+                  />
+                )}
 
                 {/* Payment status */}
                 <View className="mt-3">
