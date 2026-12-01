@@ -27,6 +27,7 @@ import {
   Section,
 } from "../../components/ui/attractionFormKit";
 import { OnlineAvailabilityField } from "../../components/ui/BackendOnly";
+import { PartyInvitesField } from "../../components/ui/PartyInvitesField";
 import {
   packageIsCallToBook,
   type PackageScheduleLike,
@@ -51,6 +52,7 @@ import {
   canChangeOnlineAvailability,
   CREATE_STAYED_ONLINE,
 } from "../../lib/packages/onlineAvailability";
+import { partyInvitesNote } from "../../lib/packages/partyInvites";
 import {
   MONTHLY_OCCURRENCES,
   monthlyPatternLabel,
@@ -291,6 +293,8 @@ const CreatePackage = () => {
   const [invitationLink, setInvitationLink] = useState("");
   const [invitationFile, setInvitationFile] = useState<string | null>(null);
   const [invitationFileName, setInvitationFileName] = useState("");
+  // Party invitations (WS6): off by default, as on the web; always sent on create.
+  const [partyInvites, setPartyInvites] = useState(false);
 
   useEffect(() => {
     const token = getToken();
@@ -789,11 +793,17 @@ const CreatePackage = () => {
         promoIds: [],
         giftCardIds: [],
         ...(canChangeOnline ? { availableOnline } : {}),
+        partyInvitesEnabled: partyInvites,
       });
       const id = created.id;
       // Asked for backend only, but the server predates the setting (web CreatePackage).
       const stayedOnline =
         canChangeOnline && !availableOnline && created.availableOnline !== false;
+      // The package exists either way; an unconfirmed party invitations setting only adds a
+      // note to check it — never a retry, which would create a second package.
+      const invitesNote = partyInvitesNote(created.partyInvites);
+      const withInvitesNote = (message: string) =>
+        invitesNote ? `${message}\n\n${invitesNote}` : message;
 
       if (id && schedules.length > 0) {
         try {
@@ -806,7 +816,9 @@ const CreatePackage = () => {
           markPackagesStale();
           Alert.alert(
             "Partly saved",
-            "The package was created, but its availability schedule could not be saved. You can add it from the web admin.",
+            withInvitesNote(
+              "The package was created, but its availability schedule could not be saved. You can add it from the web admin.",
+            ),
           );
           router.back();
           return;
@@ -814,8 +826,8 @@ const CreatePackage = () => {
       }
 
       markPackagesStale();
-      if (stayedOnline) Alert.alert("Package created", CREATE_STAYED_ONLINE);
-      else Alert.alert("Package created", `"${name.trim()}" was created.`);
+      if (stayedOnline) Alert.alert("Package created", withInvitesNote(CREATE_STAYED_ONLINE));
+      else Alert.alert("Package created", withInvitesNote(`"${name.trim()}" was created.`));
       router.back();
     } catch (err) {
       Alert.alert(
@@ -1922,6 +1934,8 @@ const CreatePackage = () => {
                   </Pressable>
                 )}
               </View>
+
+              <PartyInvitesField value={partyInvites} onChange={setPartyInvites} />
             </View>
           </Section>
 

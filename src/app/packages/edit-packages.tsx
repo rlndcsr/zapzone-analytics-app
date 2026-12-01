@@ -30,6 +30,7 @@ import {
   OnlineAvailabilityField,
 } from "../../components/ui/BackendOnly";
 import { PackageImageField } from "../../components/ui/PackageImageField";
+import { PartyInvitesField } from "../../components/ui/PartyInvitesField";
 import { mediaUrl } from "../../lib/api";
 import {
   packageIsCallToBook,
@@ -54,6 +55,11 @@ import {
   canChangeOnlineAvailability,
   EDIT_NOT_APPLIED,
 } from "../../lib/packages/onlineAvailability";
+import {
+  partyInvitesAfterSave,
+  partyInvitesEditValue,
+  partyInvitesNote,
+} from "../../lib/packages/partyInvites";
 import {
   MONTHLY_OCCURRENCES,
   monthlyPatternLabel,
@@ -265,6 +271,10 @@ const EditPackage = () => {
   const canChangeOnline = canChangeOnlineAvailability(getCurrentUser()?.role);
   const [savedAvailableOnline, setSavedAvailableOnline] = useState(true);
   const [availableOnline, setAvailableOnline] = useState(true);
+  // Party invitations (WS6): the value the server stated on load (null = unknown, so the
+  // switch is disabled and never sent), and the switch's current position.
+  const [loadedPartyInvites, setLoadedPartyInvites] = useState<boolean | null>(null);
+  const [partyInvites, setPartyInvites] = useState(false);
 
   // --- Step 2: pricing & participants ---
   const [price, setPrice] = useState("");
@@ -445,6 +455,8 @@ const EditPackage = () => {
           detail.image.length > 0 ? mediaUrl(detail.image[0]) : null,
         );
         setInvitationLink(detail.invitationDownloadLink);
+        setLoadedPartyInvites(detail.partyInvitesEnabled);
+        setPartyInvites(detail.partyInvitesEnabled === true);
         // Open on the tab the package actually uses, so a stored file is
         // visible (and removable) instead of silently hidden behind "Link".
         setExistingInvitationFile(detail.invitationFile || null);
@@ -820,6 +832,9 @@ const EditPackage = () => {
     ).trim();
 
     const changingOnline = canChangeOnline && availableOnline !== savedAvailableOnline;
+    // Party invitations: sent only when a known value was changed (WS6 D1); omitted otherwise,
+    // which keeps the stored value — including when the server didn't state it.
+    const sentPartyInvites = partyInvitesEditValue(loadedPartyInvites, partyInvites);
 
     setSubmitting(true);
     try {
@@ -860,6 +875,7 @@ const EditPackage = () => {
         promoIds: promoSel,
         giftCardIds: giftCardSel,
         ...(changingOnline ? { availableOnline } : {}),
+        ...(sentPartyInvites !== undefined ? { partyInvitesEnabled: sentPartyInvites } : {}),
       });
       // The server answered with another value: it predates the setting (web EditPackage).
       const onlineNotApplied = changingOnline && saved.availableOnline !== availableOnline;
@@ -868,6 +884,16 @@ const EditPackage = () => {
         setSavedAvailableOnline(serverOnline);
         setAvailableOnline(serverOnline);
       }
+      // Re-base the switch on what the reply said, in case the form stays open below.
+      if (sentPartyInvites !== undefined && saved.partyInvites !== null) {
+        const stated = partyInvitesAfterSave(sentPartyInvites, saved.partyInvites);
+        setLoadedPartyInvites(stated);
+        if (stated !== null) setPartyInvites(stated);
+      }
+      // The package saved either way; an unconfirmed setting only adds a note to check it.
+      const invitesNote = partyInvitesNote(saved.partyInvites);
+      const withInvitesNote = (message: string) =>
+        invitesNote ? `${message}\n\n${invitesNote}` : message;
 
       if (schedules.length > 0) {
         try {
@@ -880,7 +906,9 @@ const EditPackage = () => {
           markPackagesStale();
           Alert.alert(
             "Partly saved",
-            "The package was updated, but its availability schedule could not be saved. You can adjust it from the web admin.",
+            withInvitesNote(
+              "The package was updated, but its availability schedule could not be saved. You can adjust it from the web admin.",
+            ),
           );
           router.back();
           return;
@@ -890,10 +918,10 @@ const EditPackage = () => {
       markPackagesStale();
       if (onlineNotApplied) {
         // Stay on the form so the reverted switch is visible, as the web does.
-        Alert.alert("Package updated", EDIT_NOT_APPLIED);
+        Alert.alert("Package updated", withInvitesNote(EDIT_NOT_APPLIED));
         return;
       }
-      Alert.alert("Package updated", `"${name.trim()}" was saved.`);
+      Alert.alert("Package updated", withInvitesNote(`"${name.trim()}" was saved.`));
       router.back();
     } catch (err) {
       Alert.alert(
@@ -1910,6 +1938,12 @@ const EditPackage = () => {
                     </Pressable>
                   )}
                 </View>
+
+                <PartyInvitesField
+                  value={partyInvites}
+                  unknown={loadedPartyInvites === null}
+                  onChange={setPartyInvites}
+                />
               </View>
             </Section>
 

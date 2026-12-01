@@ -1,5 +1,13 @@
 import { apiRequest } from "../lib/api";
+import { duplicatePackageBody } from "../lib/packages/duplicatePackageBody";
 import { importStayedOnline } from "../lib/packages/onlineAvailability";
+import {
+  confirmPartyInvites,
+  partyInvitesCreateField,
+  partyInvitesFrom,
+  partyInvitesReplyCheck,
+  type PartyInvitesCheck,
+} from "../lib/packages/partyInvites";
 import { scheduleDayEntries } from "../lib/packages/scheduleDays";
 
 export type PackageStatus = "active" | "inactive";
@@ -276,6 +284,8 @@ export type PackageDetail = {
   invitationDownloadLink: string;
   /** Stored invitation file path; "" when none. Never resent on save. */
   invitationFile: string;
+  /** Party invitations setting (WS6); null when the server didn't state a boolean (unknown). */
+  partyInvitesEnabled: boolean | null;
   displayOrder: number;
   locationId: number | null;
   locationName: string;
@@ -348,6 +358,7 @@ export async function fetchPackageDetail(
     customerNotes: str(d.customer_notes),
     invitationDownloadLink: str(d.invitation_download_link),
     invitationFile: str(d.invitation_file),
+    partyInvitesEnabled: partyInvitesFrom(d.party_invites_enabled),
     displayOrder: Number(d.display_order ?? 0) || 0,
     locationId: numOrNull(loc.id) ?? numOrNull(d.location_id),
     locationName: str(loc.name),
@@ -454,17 +465,20 @@ export type UpdatePackageInput = {
   giftCardIds: number[];
   /** Sent only when a manager or admin changed it; omitted leaves it as it is. */
   availableOnline?: boolean;
+  /** Party invitations: sent only when staff changed a known value (WS6 D1); omitted keeps it. */
+  partyInvitesEnabled?: boolean;
 };
 
 /** PUT /api/packages/{id} — update every editable field (mirrors the web admin's
  *  Edit Package save). `image`/`invitation_file` are only sent when a new one was
  *  picked, so we never resend the existing base64 payload. Returns the
- *  Front-End Availability the server saved (null when it does not say). */
+ *  Front-End Availability the server saved (null when it does not say), and what
+ *  the reply says about a sent party invitations value (null when none was sent). */
 export async function updatePackage(
   token: string,
   id: number,
   input: UpdatePackageInput,
-): Promise<{ availableOnline: boolean | null }> {
+): Promise<{ availableOnline: boolean | null; partyInvites: PartyInvitesCheck | null }> {
   const body: Record<string, unknown> = {
     name: input.name,
     description: input.description,
@@ -505,11 +519,15 @@ export async function updatePackage(
     body.invitation_file = input.invitationFile;
   }
   if (input.availableOnline !== undefined) body.available_online = input.availableOnline;
-  const res = await apiRequest<{ data?: { available_online?: boolean } }>(
+  if (input.partyInvitesEnabled !== undefined) body.party_invites_enabled = input.partyInvitesEnabled;
+  const res = await apiRequest<{ data?: { available_online?: boolean; party_invites_enabled?: unknown } }>(
     `/api/packages/${id}`,
     { method: "PUT", token, body },
   );
-  return { availableOnline: onlineFlag(res?.data?.available_online) };
+  return {
+    availableOnline: onlineFlag(res?.data?.available_online),
+    partyInvites: partyInvitesReplyCheck(input.partyInvitesEnabled, res?.data?.party_invites_enabled),
+  };
 }
 
 /** No duplicate endpoint exists — mirror the web: fetch the source, then POST a
@@ -519,56 +537,32 @@ export async function updatePackage(
  *  carried over when the copy lands in the SAME location as the source —
  *  a cross-location copy would otherwise reference another venue's records.
  *  A backend-only source stays backend only when `keepBackendOnly` (a manager
- *  or admin); `copyStayedOnline` says the server did not apply that. */
+ *  or admin); `copyStayedOnline` says the server did not apply that.
+ *  Party invitations (WS6 D2): a known source value is copied and its reply
+ *  checked (`partyInvites`); an unknown one is omitted (`partyInvitesNotCopied`). */
 export async function duplicatePackage(
   token: string,
   id: number,
   locationId?: number | null,
   keepBackendOnly = false,
-): Promise<{ copyStayedOnline: boolean }> {
+): Promise<{
+  copyStayedOnline: boolean;
+  partyInvites: PartyInvitesCheck | null;
+  partyInvitesNotCopied: boolean;
+}> {
   const d = await fetchPackageDetail(token, id);
   const targetLocationId = locationId ?? d.locationId;
-  const sameLocation = Number(targetLocationId) === Number(d.locationId);
   const askBackendOnly = keepBackendOnly && d.availableOnline === false;
-  const body: Record<string, unknown> = {
-    name: `${d.name} (Copy)`,
-    location_id: targetLocationId,
-    description: d.description,
-    category: d.category,
-    package_type: d.packageType || "regular",
-    features: d.features,
-    price: d.price,
-    price_per_additional: d.pricePerAdditional,
-    min_participants: d.minParticipants,
-    max_participants: d.maxParticipants,
-    max_tickets_per_slot: d.maxTicketsPerSlot,
-    pricing_type: d.pricingType,
-    participant_label: d.participantLabel || null,
-    display_label: d.displayLabel || null,
-    display_order: d.displayOrder,
-    duration: d.duration,
-    duration_unit: d.durationUnit,
-    price_per_additional_30min: d.pricePerAdditional30min,
-    price_per_additional_1hr: d.pricePerAdditional1hr,
-    image: d.image,
-    is_active: false,
-    partial_payment_percentage: d.partialPaymentPercentage,
-    partial_payment_fixed: d.partialPaymentFixed,
-    has_guest_of_honor: d.hasGuestOfHonor,
-    customer_notes: d.customerNotes || null,
-    invitation_download_link: d.invitationDownloadLink || null,
-    booking_window_days: d.bookingWindowDays,
-    min_booking_notice_hours: d.minBookingNoticeHours,
-    attraction_ids: sameLocation ? d.attractions.map((a) => a.id) : [],
-    addon_ids: sameLocation ? d.addOns.map((a) => a.id) : [],
-    room_ids: sameLocation ? d.rooms.map((r) => r.id) : [],
-    ...(askBackendOnly ? { available_online: false } : {}),
-  };
-  const res = await apiRequest<{ data?: { available_online?: boolean } }>(
+  const body = duplicatePackageBody(d, targetLocationId, askBackendOnly);
+  const res = await apiRequest<{ data?: { available_online?: boolean; party_invites_enabled?: unknown } }>(
     "/api/packages",
     { method: "POST", token, body },
   );
-  return { copyStayedOnline: askBackendOnly && res?.data?.available_online !== false };
+  return {
+    copyStayedOnline: askBackendOnly && res?.data?.available_online !== false,
+    partyInvites: partyInvitesReplyCheck(d.partyInvitesEnabled ?? undefined, res?.data?.party_invites_enabled),
+    partyInvitesNotCopied: d.partyInvitesEnabled === null,
+  };
 }
 
 /** DELETE /api/packages/{id} — soft-delete (restorable from the web trashed view). */
@@ -709,16 +703,19 @@ export type CreatePackageInput = {
   giftCardIds: number[];
   /** Sent only for a manager or admin; others always create an online package. */
   availableOnline?: boolean;
+  /** Party invitations (WS6); always sent as the toggle's explicit boolean, like the web. */
+  partyInvitesEnabled: boolean;
 };
 
 /** POST /api/packages — create a package (same endpoint + validation as the web).
  *  Availability schedules are NOT accepted here; save them with a follow-up
  *  {@link savePackageAvailabilitySchedules} call, exactly as the web does.
- *  Returns the new package id and the Front-End Availability it was saved with. */
+ *  Returns the new package id, the Front-End Availability it was saved with, and
+ *  what the reply says about the party invitations value that was sent. */
 export async function createPackage(
   token: string,
   input: CreatePackageInput,
-): Promise<{ id: number; availableOnline: boolean | null }> {
+): Promise<{ id: number; availableOnline: boolean | null; partyInvites: PartyInvitesCheck }> {
   const body: Record<string, unknown> = {
     location_id: input.locationId,
     name: input.name,
@@ -744,6 +741,7 @@ export async function createPackage(
     customer_notes: input.customerNotes || null,
     invitation_download_link: input.invitationDownloadLink || null,
     invitation_file: input.invitationFile || null,
+    ...partyInvitesCreateField(input.partyInvitesEnabled),
     display_order: input.displayOrder,
     is_active: input.isActive,
     attraction_ids: input.attractionIds,
@@ -757,13 +755,13 @@ export async function createPackage(
   if (input.image) body.image = input.image;
   if (input.availableOnline !== undefined) body.available_online = input.availableOnline;
 
-  const res = await apiRequest<{ data?: { id?: number; available_online?: boolean } }>(
-    "/api/packages",
-    { method: "POST", token, body },
-  );
+  const res = await apiRequest<{
+    data?: { id?: number; available_online?: boolean; party_invites_enabled?: unknown };
+  }>("/api/packages", { method: "POST", token, body });
   return {
     id: Number(res.data?.id ?? 0),
     availableOnline: onlineFlag(res.data?.available_online),
+    partyInvites: confirmPartyInvites(input.partyInvitesEnabled, res.data?.party_invites_enabled),
   };
 }
 

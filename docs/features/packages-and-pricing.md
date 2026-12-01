@@ -81,20 +81,20 @@
 - **Main workflows & operations**
   - Activate/deactivate (optimistic, reconciled with server, reverted on error).
   - Hide from / show on booking site (confirmation dialog; detects an older server that ignores the flag → "Not changed").
-  - View details; Edit → Edit Package screen; Duplicate (company admins can pick a target location when >1 known; others copy in place); Delete (single, confirmed); bulk Delete (`Promise.allSettled` over per-id deletes, partial-failure message).
+  - View details; Edit → Edit Package screen; Duplicate (company admins can pick a target location when >1 known; others copy in place); Delete (single, confirmed); Duplicate also copies the party invitations setting when the source states it, and says it wasn't copied when it doesn't (BR-PKG-015); bulk Delete (`Promise.allSettled` over per-id deletes, partial-failure message).
   - Import Packages: pick a JSON file (`expo-document-picker`), accept array or `{packages:[]}`, strip id/timestamps/location, force workspace location, POST bulk import; reports imported/failed and backend-only rows the server left online; guards double-tap.
   - Export Packages: JSON of the filtered rows (stored category, not normalized) shared via `expo-sharing`.
 - **Data sources**
   - `usePackages` → `fetchPackages` → `GET /api/mobile/packages` (lightweight `MobilePackageController::index`, scalar columns + `location:id,name`, ordered by `display_order`, `name`).
   - `GET /api/packages/{id}` (detail; public route at `routes/api.php` L161) via `fetchPackageDetail`.
   - `PATCH /api/packages/{id}/toggle-status`, `PATCH /api/packages/{id}/online-availability`, `DELETE /api/packages/{id}`, `POST /api/packages` (duplicate), `POST /api/packages/bulk-import`.
-- **Validation & business rules:** BR-PKG-001, BR-PKG-006, BR-PKG-007, BR-PKG-008, BR-PKG-009, BR-PKG-011, BR-PKG-013.
+- **Validation & business rules:** BR-PKG-001, BR-PKG-006, BR-PKG-007, BR-PKG-008, BR-PKG-009, BR-PKG-011, BR-PKG-013, BR-PKG-015.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/packages/Packages.tsx` — **Partial**. Mobile matches sort keys, backend-only filter, import/export, duplicate logic (`handleConfirmDuplicate`). Missing on mobile: drag-and-drop reorder (`reorderPackages`), bulk min-notice update (`bulkUpdateMinNotice`), "Deleted Packages" (`TrashedPackages.tsx`). Mobile `reorderPackages` exists in `packagesService.ts` but has no caller.
 - **Shared components & utilities:** `usePackages` (session cache keyed by user + kind + location, 5-min TTL, stale flag, patch-log replay `src/lib/packages/patchLog.ts`), `PackageActionsSheet`, `BackendOnlyBadge`, `normalizeCategory`, `Pagination`.
 - **Loading / empty / error / refresh:** Skeletons on first load; cached rows shown instantly with quiet refresh; red banner with "Try again" when nothing cached; distinct empty states ("No packages yet" vs "No packages found"); refetch on focus when another screen marked the cache stale.
 - **Platform-specific behaviour:** Export uses `expo-file-system/legacy` + `expo-sharing` with `UTI: "public.json"` (iOS) / `mimeType` (Android); falls back to an alert with the cache path if sharing is unavailable.
-- **Tests:** `src/lib/packages/patchLog.test.ts` (switch not undone by an older refresh), `src/lib/packages/onlineAvailability.test.ts` (who may change, wording, import stayed-online count), `src/lib/venueCategories.test.ts` (category folding).
-- **Known limitations:** KL-PKG-007 (location filter by name), KL-PKG-008 (delete wording vs soft delete), KL-PKG-009 (web-only reorder/bulk notice/trash), KL-PKG-010 (duplicate omits schedules/escape-room flag), KL-PKG-024 (security: mobile packages endpoint scoping).
+- **Tests:** `src/lib/packages/patchLog.test.ts` (switch not undone by an older refresh), `src/lib/packages/onlineAvailability.test.ts` (who may change, wording, import stayed-online count), `src/lib/venueCategories.test.ts` (category folding), `src/lib/packages/duplicatePackageBody.test.ts` (frozen duplicate payload).
+- **Known limitations:** KL-PKG-007 (location filter by name), KL-PKG-008 (delete wording vs soft delete), KL-PKG-009 (web-only reorder/bulk notice/trash), KL-PKG-010 (duplicate omits schedules/escape-room flag), KL-PKG-024 (security: mobile packages endpoint scoping), KL-PKG-025 (party invitations need Backend `2bbd0fa` + migration).
 - **Source references:** `src/app/packages/packages.tsx` (`handleToggleActive`, `handleToggleOnline`, `runImport`, `runExport`, `runDeleteSelected`); `src/services/packagesService.ts` (`fetchPackages`, `togglePackageStatus`, `setPackageOnlineAvailability`, `duplicatePackage`, `deletePackage`, `bulkImportPackages`); `src/lib/hooks/usePackages.ts`; `zapzone-backend@ae877e2:app/Http/Controllers/Api/MobilePackageController.php` (`index`, `applyMobileScope`); `PackageController` (`toggleIsActiveStatus`, `updateOnlineAvailability`, `destroy`, `bulkImport`).
 
 ### Create / Edit Package
@@ -117,15 +117,16 @@
   - Schedule editor: daily / weekly (weekday chips) / monthly (occurrence-weekday patterns such as `first-saturday`), start/end (HH:MM 24h), interval (min 15), optional per-schedule minimum players, active flag, generated-slot preview (`generateScheduleSlots`), interval/turnaround note (`scheduleIntervalMessage`), call-to-book notice.
   - Booking window presets 1–12 months (30-day multiples) and advance-notice presets 1 h–4 weeks (`src/lib/packages/bookingWindow.ts`).
   - Image picked from library as base64 data URL (quality 0.7); sent only when newly picked. Invitation: link **or** file (PDF/DOC/DOCX/PNG/JPEG as base64); edit sends the file tri-state (new / `null` to clear / omitted to keep).
+  - Party invitations (BR-PKG-015): "Send party invitations and waivers" switch with Web's helper text, at the end of the Invitation Template section (`PartyInvitesField`). Create starts it off and always sends `party_invites_enabled`. Edit seeds it from the detail and sends it only when a known value changed (a reverted change sends nothing). When the detail has no boolean, the switch is disabled with a note and never sent. The reply is checked in both directions; a contradicted or missing value adds a "could not be confirmed" note to the success message (including "Partly saved"), with no retry.
   - Promos and gift cards: create always sends empty lists; edit resends the loaded ids (no UI to change them). Backend Store/UpdatePackageRequest have no `promo_ids`/`gift_card_ids` rules, so these keys are dropped by `validated()` (KL-PKG-006).
 - **Data sources:** `fetchLocations` → `GET /api/mobile/locations`; `fetchCategories` → `GET /api/categories`; `fetchAttractions`; `fetchRoomOptions` → `GET /api/rooms`; `fetchAddOns` → `GET /api/addons` (all pages); `createPackage` / `updatePackage` / `savePackageAvailabilitySchedules`.
-- **Validation & business rules:** BR-PKG-002, BR-PKG-003, BR-PKG-004, BR-PKG-005, BR-PKG-006, BR-PKG-012.
+- **Validation & business rules:** BR-PKG-002, BR-PKG-003, BR-PKG-004, BR-PKG-005, BR-PKG-006, BR-PKG-012, BR-PKG-015.
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/packages/CreatePackage.tsx`, `EditPackage.tsx` — **Partial**. Differences: web sends `display_order` as a number (default 0) while mobile sends `null` (KL-PKG-003); web edit always PUTs schedules once loaded (empty list clears them) while mobile skips an empty list (KL-PKG-004); web sends `is_escape_room`, mobile never does; web exposes display order, mobile does not.
-- **Shared components & utilities:** `FormControls` (`TextField`, `SelectField`, `SegmentedToggle`, `ToggleRow`), `attractionFormKit` (`Section`, `CallToBookNotice`), `OnlineAvailabilityField`, `validatePackageSetup` (`src/lib/packageSetup.ts`), `scheduleSlots.ts`, `scheduleDays.ts`, `bookingWindow.ts`, `markPackagesStale`.
+- **Shared components & utilities:** `FormControls` (`TextField`, `SelectField`, `SegmentedToggle`, `ToggleRow`), `attractionFormKit` (`Section`, `CallToBookNotice`), `OnlineAvailabilityField`, `PartyInvitesField`, `partyInvites.ts`, `validatePackageSetup` (`src/lib/packageSetup.ts`), `scheduleSlots.ts`, `scheduleDays.ts`, `bookingWindow.ts`, `markPackagesStale`.
 - **Loading / empty / error / refresh:** Edit shows a spinner until detail + options load, and an error panel with Back on failure. Submit errors surface the server message via `Alert`.
 - **Platform-specific behaviour:** Both forms wrap content in `KeyboardAvoidingView` with `behavior="padding"` on iOS only. Many numeric fields use `number-pad`/`decimal-pad`, which on iOS have no return key (Device verification required for usability).
-- **Tests:** `src/lib/packageSetup.test.ts` (duration minutes, setup guards), `src/lib/packages/scheduleSlots.test.ts`, `scheduleDays.test.ts`, `bookingWindow.test.ts`, `onlineAvailability.test.ts`.
-- **Known limitations:** KL-PKG-003, KL-PKG-004, KL-PKG-005, KL-PKG-006, KL-PKG-011.
+- **Tests:** `src/lib/packageSetup.test.ts` (duration minutes, setup guards), `src/lib/packages/scheduleSlots.test.ts`, `scheduleDays.test.ts`, `bookingWindow.test.ts`, `onlineAvailability.test.ts`, `partyInvites.test.ts`.
+- **Known limitations:** KL-PKG-003, KL-PKG-004, KL-PKG-005, KL-PKG-006, KL-PKG-011, KL-PKG-025.
 - **Source references:** `create-packages.tsx` (`validateStep`, `handleSubmit`, `buildSchedulePayload`); `edit-packages.tsx` (`invitationFileForSave`, `handleSubmit`); `packagesService.ts` (`CreatePackageInput`, `UpdatePackageInput`, `PackageScheduleInput`); `zapzone-backend@ae877e2:app/Http/Requests/StorePackageRequest.php`, `UpdatePackageRequest.php`, `StorePackageAvailabilityScheduleRequest.php`; `PackageController::store`, `::update`, `::updateAvailabilitySchedules`.
 
 ### Custom Packages (non-regular package types)
@@ -362,6 +363,7 @@ Full entries live in [Known limitations](../KNOWN_LIMITATIONS.md). One-line summ
 | KL-PKG-022 | Security: gift-card delete/create/list scoping gaps |
 | KL-PKG-023 | Security: promo record writes and batch list not tenant-scoped |
 | KL-PKG-024 | Security: `GET /api/mobile/packages` lacks `staff` middleware |
+| KL-PKG-025 | Party invitations need Backend `2bbd0fa` + migration; a matching reply doesn't prove storage |
 | KL-PRICE-001 | Special pricing create omits required `company_id` |
 | KL-PRICE-002 | No one-time date or monthly day picker for special pricing |
 | KL-PRICE-003 | Fee support create omits required `company_id` |

@@ -137,6 +137,20 @@
 - **Verification:** Test-backed (`src/lib/packages/globalNotePayload.test.ts`)
 - **Open questions:** Intended tenant scope of global notes.
 
+### BR-PKG-015 — Party invitations setting
+- **Rule:** `party_invites_enabled` turns on the Party Organizer link in a package's booking confirmation email. It applies to every package type and defaults to `false`. Only a JSON boolean counts as a known value: a missing, null, numeric or string value is **unknown** and is never read as `false`.
+  - **Create:** the switch starts off, and the request always carries its explicit boolean (Web parity).
+  - **Edit:** the switch starts from the freshly loaded detail. The field is sent only when a known value was changed; an unchanged value, a change that was reverted, and an unknown value are all omitted, which keeps the stored value (approved D1, a deliberate difference from Web, which always sends it). An unknown value disables the switch with "The current setting couldn't be determined, so it can't be changed here." A failed detail load shows the existing error panel, with no form and no save.
+  - **Duplicate:** copies the source's known `true` or `false` from the reloaded detail, and omits the field when unknown (approved D2; Web sends `?? false`). An unknown source adds "The original package's party invitation setting couldn't be verified, so it wasn't copied. Please check the copy's settings."
+  - **Reply check (F1):** whenever a value was sent, the reply's `party_invites_enabled` is compared with it in both directions: confirmed, contradicted, or unconfirmed (missing or malformed). A contradicted or unconfirmed result keeps the save reported as done and adds "The package was saved, but the party invitation setting could not be confirmed. Please check the package settings." Nothing is retried, and staff are never asked to repeat the create or duplicate.
+  - A matching reply confirms only what the server returned, not that the database stored it (F3, KL-PKG-025).
+- **Workflow:** Create Package, Edit Package, Duplicate Package.
+- **Enforcement layer:** Mobile client logic; Backend (server-enforced) for `sometimes|boolean` validation, the default and keep-on-omission.
+- **Evidence:** `src/lib/packages/partyInvites.ts`, `src/lib/packages/duplicatePackageBody.ts`; `packagesService.ts` (`fetchPackageDetail`, `createPackage`, `updatePackage`, `duplicatePackage`); `create-packages.tsx`, `edit-packages.tsx`, `PackageActionsSheet.tsx`, `PartyInvitesField.tsx`; `zapzone-backend@2bbd0fa`: migration `2026_11_27_000004`, `StorePackageRequest` L47, `UpdatePackageRequest` L48, `PackageResource` L40, `PackageController::update` (`$package->update($validated)`); `zappoint@47b70b1:src/pages/admin/packages/CreatePackage.tsx`, `EditPackage.tsx`, `Packages.tsx` (duplicate).
+- **Exceptions:** Custom packages are booking terms, not package rows, so they have no setting. The customer Party Organizer itself is out of Mobile's scope.
+- **Verification:** Test-backed (`src/lib/packages/partyInvites.test.ts`, `src/lib/packages/duplicatePackageBody.test.ts`); screen wiring source-verified; device and persistence checks pending (KL-PKG-025).
+- **Open questions:** None.
+
 ---
 
 ## Add-ons (BR-ADDON)

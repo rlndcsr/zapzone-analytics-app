@@ -15,6 +15,7 @@ import {
   DUPLICATE_STAYED_ONLINE,
   duplicateBackendOnlyNote,
 } from "../../lib/packages/onlineAvailability";
+import { partyInvitesNote } from "../../lib/packages/partyInvites";
 import { monthlyPatternLabel } from "../../lib/packages/scheduleDays";
 import {
   packageDurationMinutes,
@@ -277,7 +278,7 @@ export function PackageActionsSheet({
     if (!token) return Alert.alert("Not signed in", "Please sign in again.");
     setBusy(true);
     try {
-      const { copyStayedOnline } = await duplicatePackage(
+      const { copyStayedOnline, partyInvites, partyInvitesNotCopied } = await duplicatePackage(
         token,
         pkg.id,
         dupLocationId,
@@ -285,11 +286,13 @@ export function PackageActionsSheet({
       );
       onChanged();
       onClose();
+      // The copy exists either way; a party invitations note only adds a check, never a retry.
+      const invitesNote = partyInvitesNote(partyInvites, { sourceUnknown: partyInvitesNotCopied });
       Alert.alert(
         "Duplicated",
         `"${pkg.name}" was duplicated (inactive).${
           copyStayedOnline ? `\n\n${DUPLICATE_STAYED_ONLINE}` : ""
-        }`,
+        }${invitesNote ? `\n\n${invitesNote}` : ""}`,
       );
     } catch (err) {
       Alert.alert(
