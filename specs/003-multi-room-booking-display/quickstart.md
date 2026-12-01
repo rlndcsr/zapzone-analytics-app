@@ -54,7 +54,8 @@ bookings in production.
    turnaround band. A walk-in isn't offered in either space during the booking.
 2. **Bookings table, detail sheet, full view, check-in verify, Activity panel, desk search ("B") and CSV export.**
    All spaces are listed, and there is one CSV row.
-3. **Edit Booking.**
+3. **Edit Booking** (a multi-room booking **without** a complete custom space set; since Feature 006, complete custom
+   bookings have editable spaces, covered by Feature 006 D004 and I002).
    - Spaces show read-only, and choosing a time slot doesn't change them.
    - Saving a notes change keeps every space. Confirm with a reload, or on Web Admin.
 4. **Location changes.** The location cell, Edit Booking's location selector, and the request form each show

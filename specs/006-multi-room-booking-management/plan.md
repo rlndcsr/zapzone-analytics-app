@@ -5,8 +5,9 @@
 
 **Input**: Feature specification from `specs/006-multi-room-booking-management/spec.md`
 
-**Status**: Conditionally approved 2026-12-01 with R1–R5, then implemented (uncommitted; the developer commits). The
-analysis gate passed ([tasks.md](tasks.md)). T001–T020 are done; T021 (integration and device checks) is pending.
+**Status**: Conditionally approved 2026-12-01 with R1–R5, then implemented, reviewed and committed (`2bd5e81`). The
+analysis gate passed ([tasks.md](tasks.md)). T001–T020 and T022–T025 are done; T021 (integration and device checks)
+is pending.
 
 **As built, versus the draft:**
 - **R3:** `createBooking` is untouched. Manual Booking uses the new `createBookingWithOutcome` and
@@ -204,7 +205,7 @@ docs/KNOWN_LIMITATIONS.md                              MOD
   endings.
 - **Screen wiring** checked by `tsc` and by diff review against FR-002 to FR-016. Helper tests are **not** claimed to
   prove reservation integrity, concurrency or device behaviour.
-- **Pending:** I001–I005 and D001–D007.
+- **Pending:** I001–I006 and D001–D007 (I006 only if an authorised pre-`2bbd0fa` server exists).
 
 ## Documentation impact
 

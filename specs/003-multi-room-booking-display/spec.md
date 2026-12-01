@@ -7,7 +7,10 @@ and no `before_specify` hook is registered (`.specify/extensions.yml` does not e
 
 **Status**: **Conditionally approved by the developer on 2026-11-29.** Q1 (FR-018) and Q2 (FR-019) are both
 resolved as Option A. The developer's safeguards are incorporated in FR-005, FR-021–FR-023 and the Edge Cases. No
-`[NEEDS CLARIFICATION]` markers remain.
+`[NEEDS CLARIFICATION]` markers remain. **Closeout (2026-12-02):** implemented, reviewed and committed (`78b7d06`).
+Edit Booking's read-only spaces were later partly superseded by Feature 006 for complete custom bookings (see the
+note on D003 in [tasks.md](tasks.md)). Verification status:
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Track**: Full SDD, approved by the developer on 2026-11-29. The work touches booking integrity, availability
 shown to staff, shared booking data and several modules (constitution, "Tracks" table).

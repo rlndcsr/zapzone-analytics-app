@@ -10,7 +10,9 @@ authorized, and no `before_specify` hook is registered (`.specify/extensions.yml
 D-2 unknown restore outcomes, FR-012/FR-013/FR-015; D-3 fake-server verification, VR-010). The plan is approved, and
 task generation is authorized. **Final review corrections on 2026-11-28**: FR-022 (server-confirmed amounts only),
 FR-012 (rejection allowlist re-derived from Backend paths), and VR-008 (void and manual refund left untouched). No
-`[NEEDS CLARIFICATION]` markers remain.
+`[NEEDS CLARIFICATION]` markers remain. **Closeout (2026-12-02):** implemented, reviewed and committed (`83672a6`);
+the fake-server device matrix (T035–T037, M1–M22) is still outstanding. Verification status:
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Track**: Full SDD, approved by the developer on 2026-11-28 (constitution v1.0.0, Principle II, Principle IV and
 the "Tracks" table: "payment-affecting changes"). The refund work changes how a gateway refund's outcome is

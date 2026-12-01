@@ -2,7 +2,7 @@
 
 > **Purpose:** Describe how the app is configured, built, versioned and updated per platform, as the repository actually defines it.
 > **Status:** Baseline (descriptive) — documents existing behaviour; not a requirements source
-> **Last reviewed:** 2026-11-25
+> **Last reviewed:** 2026-11-25 (§10 added 2026-12-02 at Mobile `6e5e699`)
 > **Inspected revisions:** Mobile `973d281`
 > **Scope & limitations:** Static inspection of `app.json`, `eas.json`, `package.json`, root JS configs, installed `node_modules/*/package.json` versions and the update-gate source. EAS dashboard settings (remote app version, credentials, channel/branch mappings), store listings and real builds were **not** inspected. Nothing was built, run or installed. One backend controller (mobile version endpoint) was read for contract context.
 > **Related:** [Architecture overview](../ARCHITECTURE.md) · [Development guidelines](../DEVELOPMENT_GUIDELINES.md) · [Known limitations](../KNOWN_LIMITATIONS.md) · [UI, navigation & styling](ui-navigation-and-styling.md) · [Native integrations](native-integrations.md) · [Testing & quality](testing-and-quality.md)
@@ -144,3 +144,46 @@ The app is Android-first in practice. A separate iOS readiness audit exists; it 
 ## 9. Known limitations referenced
 
 `KL-PLAT-*` items covering: missing iOS identity/icon, dev-client mismatch, shared OTA channels, iOS update-gate dead end, unpinned Node, `README.md` still the create-expo-app template (references a non-existent `reset-project` script), stale comment in `AppUpdateGate.tsx` claiming the Quick Nav FAB is mounted in the root shell. See [Known limitations](../KNOWN_LIMITATIONS.md).
+
+## 10. Release prerequisites: BANG Handoff 11-26 (2026-12-02)
+
+These come from the consolidated audit of Feature 002 and the eight BANG Handoff stages (Mobile `6e5e699`). They describe repository evidence only: **nothing here establishes the production deployment state.** Verification status is in [Testing and quality §4.1](testing-and-quality.md).
+
+1. **Compatible Backend and migrations.**
+   - Deploy Backend `2bbd0fa` or later to the target environment, and run its migrations in the same deployment, **before** any Mobile build or OTA with this work:
+     - `2026_11_25_000001_add_area_allows_simultaneous_starts_to_rooms_table`
+     - `2026_11_25_000002_release_spaces_held_by_cancelled_bookings`
+     - `2026_11_26_000001_release_spaces_held_by_deleted_bookings`
+     - `2026_11_26_000002_save_borrowed_package_photos`
+     - `2026_11_27_000001_add_receipt_channel_to_payments_table`
+     - `2026_11_27_000002_add_charge_type_to_fee_supports_table`
+     - `2026_11_27_000003_update_end_of_day_report_template`
+     - `2026_11_27_000004_add_party_invites_enabled_to_packages_table`
+   - **Older Backend:** a multi-space booking keeps only its first space. Mobile then starts no payment and asks staff to check the spaces, but the booking is under-reserved (Feature 006, "Release prerequisite"). The categories endpoint (WS1) and the receipts figures (WS3) are missing, receipt numbers aren't saved (WS5), and the party invitations setting isn't stored (KL-PKG-025).
+   - **New code on an unmigrated database:** payment recording fails with a 500, shown as "status unknown" (Feature 005). The receipts service reads the new `payments` columns without checking them, so dashboard and accounting requests may fail (source-inferred, not run). The party invitations reply says a misleading `false` (KL-PKG-025). Fee charge-type creates assume the column exists (WS4 Phase 1).
+   - **Verify:** the deployed revision, `migrate:status` for all eight, and the backfill logs. The fee charge-type backfill marks taxes by **fee name**, so its "marked_as_tax" list needs a human review.
+2. **Company-wide analytics authorisation (KL-ANALYTICS-002).**
+   - Company and system admins get metrics across every company when no location is given, and any `location_id` is accepted.
+   - WS3's receipts-by-channel figures use exactly this scope. They don't widen it, but they add channel-level receipts and refunds inside it. The accounting report is company-checked. KL-CUST-002 is a separate endpoint.
+   - **Decide before release** whether production holds more than one company. If it does, the Backend needs company scoping first.
+3. **Payment and reservation integrity.**
+   - **Mobile safeguards:**
+     - no payment after an unconfirmed create, an unverified multi-space set, an existing booking or `ALREADY_BOOKED`;
+     - unknown outcomes need acknowledgement before a resend;
+     - late replies are dropped after a session change;
+     - receipt numbers are kept out of client error reports.
+   - **Backend limitations that remain:**
+     - KL-BOOK-017 (review the deployed checkout-totals configuration);
+     - KL-BOOK-020, KL-BOOK-022, KL-BOOK-024, KL-BOOK-025;
+     - KL-PAYMENT-011–KL-PAYMENT-014;
+     - KL-SEC-008.
+4. **Repository security containment (KL-SEC-006).**
+   - On 2026-12-02, `main` and every checked-out working tree were clean.
+   - The obfuscated `global.o=` loader is still present at two remote branch tips: Mobile `origin/feat/web-parity-customers-waivers-memberships` (`tailwind.config.js`) and Web Admin `origin/demo` (`eslint.config.js`).
+   - `main`'s history holds earlier injection commits, but HEAD is clean.
+   - Build or publish only from `main`, after rechecking the root JS configs, and never check out or build those branches.
+5. **Installed runtime and OTA compatibility.**
+   - The runtime is `1.2.4` (`appVersion` policy).
+   - Since the 1.2.4 bump (`f8b06cc`) there has been no `app.json`, `eas.json`, `package.json` or lockfile change, and no new native-module import. At source level, the work is eligible for an OTA to runtime `1.2.4`.
+   - **Unverified:** whether a 1.2.4 binary is installed in the field (EAS manages version numbers remotely). If users are on 1.2.3, they need a new Android build instead.
+   - Either way, the OTA or build follows the Backend deployment (item 1). See also KL-PLAT-004.

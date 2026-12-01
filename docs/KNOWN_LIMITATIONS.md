@@ -22,7 +22,7 @@
 Item IDs are stable. When an item is resolved, mark it `Resolved (date, commit)` rather than deleting it. Duplicate
 reports from different investigation areas are kept as pointers.
 
-**Register size (2026-11-26):** 203 IDs: 193 distinct items plus 10 duplicate pointers (KL-ARCH-006, KL-UI-013,
+**Register size (2026-12-02):** 230 IDs: 220 distinct items plus 10 duplicate pointers (KL-ARCH-006, KL-UI-013,
 KL-PLAT-011, KL-BOOK-010, KL-ATTR-007, KL-PRICE-005, KL-PRICE-008, KL-WAIVER-013, KL-ADMIN-004, KL-UPDATE-001).
 `KL-PRICE-009` was never assigned. A **Security** type means "needs a dedicated security review". It does not
 mean exploitability was confirmed. No security item here was tested against a running server.
@@ -99,7 +99,7 @@ KL-PRICE-003, KL-PHOTO-001, KL-ADMIN-005, KL-PLAT-002, KL-PLAT-003, KL-UI-005.
 | KL-TEST-002 | No screen, component, hook or service tests | Test gap | 0 tests outside `src/lib` | UI wiring untested | H | SV | Prioritise risk areas |
 | KL-TEST-003 | Node version not pinned (tests rely on TypeScript type-stripping) | Test gap | `package.json` (no `engines`, no `.nvmrc`) | Tests may fail on older Node | M | Inf | Pin Node |
 | KL-TEST-004 | No type-check script; Prettier plugin but no config | Test gap | `.vscode/settings.json`, `package.json` | Not enforced | H | SV | Add scripts |
-| KL-TEST-005 | No device or manual QA record | Test gap | — | Device behaviour unverified | H | SV | QA checklist |
+| KL-TEST-005 | No device or manual QA record | Test gap | — | Device behaviour unverified. Partly addressed 2026-12-02: the developer's Android testing after each BANG Handoff 11-26 stage is recorded in [Testing and quality §4.1](architecture/testing-and-quality.md), but without scenario-level coverage, so specific scenarios remain unverified | H | SV | QA checklist with per-scenario evidence |
 | KL-DOC-001 | Root `README.md` is create-expo-app boilerplate (mentions a missing `reset-project` script) | Doc gap | `README.md` | Misleading onboarding | H | SV | Rewrite (outside `docs/`) |
 | KL-DOC-002 | Stale comments (e.g. `AppUpdateGate` says the FAB is in the root shell; `ScreenEnter` refers to a rule no longer in `navMotion.ts`) | Doc gap | Those files | Misleading | H | SV | Fix comments |
 | KL-DOC-003 | Pre-baseline docs contradicted the code (read-only scope, outdated progress) | Doc gap | `docs/MOBILE_APP_OVERVIEW.md`, `docs/MOBILE_APP_PROGRESS.md` | Wrong assumptions | H | SV | **Mitigated:** status banners added; superseded by this baseline |

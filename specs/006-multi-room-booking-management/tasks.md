@@ -112,7 +112,8 @@ services call.
 - [x] T025 V4: guard entries per request, up to 20 (`unresolvedAttemptsFor`, `unresolvedAttemptFor(…, fingerprint)`);
   callers and prompt updated. Tests in `bookingAttemptGuard.test.ts` (A unknown → B unknown → back to A; B succeeds
   while A stays; cap; session).
-- [ ] T021 Integration I001–I005 and device D001–D007. **Pending**: no authorised non-production environment.
+- [ ] T021 Integration I001–I006 and device D001–D007. **Pending**: no authorised non-production environment. I006
+  (older, pre-`2bbd0fa` server) runs only if an authorised server of that kind exists.
 
 ## Dependencies
 
@@ -134,6 +135,7 @@ T002–T005 → T006 → T007, T008 → T009–T012 (Manual Booking) and T013–
 | FR-013, FR-014, FR-014a | F2, R2 | T003, T004, T012 | 11–17, 22 | D005, I005 |
 | FR-015, FR-016 | F2, R5 | T004, T015 | 14–17 | D006, D007 |
 | FR-017 | R3 | T007, T019 | full `npm test` | — |
+| FR-018 | V1 | T022 | `spaceSelection.test.ts` (`verifyAssignedSpaces`) | I001, I006 |
 
 ## Analysis (`/speckit-analyze`, 2026-12-01)
 

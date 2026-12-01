@@ -71,7 +71,7 @@ Use synthetic data in an authorised non-production environment only. Make no rea
 - **I003.** An assigned switched-off space survives an unrelated edit and a changed list; a newly selected one gets a
   422.
 - **I004.** A multi-room conflict refused (409); the approved retry with the bound token succeeds once.
-- **I006.** Against an older (pre-`2bbd0fa`) server, if one exists: a 3-space create is reported "saved — check its
-  spaces", and no payment starts.
 - **I005.** A pending custom create times out, then an unchanged retry: 200 "Booking already exists". A confirmed one:
   `ALREADY_BOOKED` with its reference.
+- **I006.** Against an older (pre-`2bbd0fa`) server, if one exists: a 3-space create is reported "saved — check its
+  spaces", and no payment starts.

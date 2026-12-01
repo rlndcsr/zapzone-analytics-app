@@ -6,7 +6,7 @@ authorised) | **Date**: 2026-11-30 | **Spec**: [spec.md](spec.md) (approved 2026
 **Input**: Feature specification from `specs/004-checkout-fee-identification/spec.md`
 
 **Status**: Approved 2026-11-30.
-- **Implemented 2026-11-30** (uncommitted, awaiting final review): tasks T001–T015 done. A1–A4 were resolved in the
+- **Implemented 2026-11-30**, reviewed and committed (`9a7387f`): tasks T001–T015 done. A1–A4 were resolved in the
   consistency analysis; A2 explicit `null` and A4 compatibility were verified against source.
 - **Automated checks:** 2,271 tests pass (2,256 + 15), `tsc` shows the 2 baseline errors, and lint is identical to
   the `c2bf944` baseline.

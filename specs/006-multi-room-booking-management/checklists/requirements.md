@@ -41,7 +41,9 @@
 
 - [x] All functional requirements have clear acceptance criteria.
 - [x] User scenarios cover create, conflicts, edit and unknown outcomes.
-- [ ] The feature meets the measurable outcomes in Success Criteria: pending implementation.
+- [ ] The feature meets the measurable outcomes in Success Criteria. No longer pending implementation: implemented
+  and committed (`2bd5e81`), with automated verification recorded in [tasks.md](../tasks.md) (T018, T022–T025).
+  **SC-008 (integration) is still pending** (T021), so this item stays open.
 - [x] No implementation details leak into the requirements.
 
 ## Notes

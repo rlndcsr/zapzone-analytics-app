@@ -104,7 +104,9 @@ alongside the helper they cover and run before the dependent screen tasks.
 
 - [ ] D001 Quickstart device step 1: schedules
 - [ ] D002 Quickstart device step 2: display surfaces and CSV
-- [ ] D003 Quickstart device step 3: Edit Booking
+- [ ] D003 Quickstart device step 3: Edit Booking. **Partly superseded by Feature 006** (`2bd5e81`): read-only spaces
+  now apply only to multi-room bookings **without** a complete custom space set (non-custom, or incomplete room
+  data). Complete custom bookings have editable spaces, verified under Feature 006 D004 and I002.
 - [ ] D004 Quickstart device step 4: three location routes
 - [ ] D005 Quickstart device step 5: delete, then restore (non-production only)
 - [ ] D006 Quickstart device step 6: single-room regression

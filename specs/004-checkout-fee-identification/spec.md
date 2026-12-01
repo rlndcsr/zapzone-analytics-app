@@ -3,9 +3,10 @@
 **Feature Branch**: None created. Spec directory `004-checkout-fee-identification`. Creating a branch was not
 authorised, and no `before_specify` hook is registered (`.specify/extensions.yml` does not exist).
 
-**Created**: 2026-11-30 | **Status**: Approved 2026-11-30, then implemented (uncommitted). SC-001–SC-005 are met by
-automated checks; **SC-006 is pending** integration testing in an authorised non-production environment. No
-`[NEEDS CLARIFICATION]` markers.
+**Created**: 2026-11-30 | **Status**: Approved 2026-11-30, then implemented, reviewed and committed (`9a7387f`).
+SC-001–SC-005 are met by automated checks; **SC-006 is pending** integration testing in an authorised non-production
+environment. No `[NEEDS CLARIFICATION]` markers. Verification status at closeout (2026-12-02):
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Track**: Full SDD, as directed by the developer. The work changes transaction payloads that feed financial
 reporting (constitution "Tracks": payment-affecting changes). It is **identification metadata only**: no amount,

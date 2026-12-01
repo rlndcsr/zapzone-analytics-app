@@ -4,8 +4,9 @@
 authorised, and no `before_specify` hook is registered.
 
 **Created**: 2026-12-01 | **Status**: The plan was conditionally approved 2026-12-01 with the final refinements
-R1–R5, then implemented (uncommitted; the developer commits). Q1 = A, Q2 = A and Q3 = A, F1–F6 and R1–R5 are applied.
-No `[NEEDS CLARIFICATION]` markers remain.
+R1–R5, then implemented, reviewed and committed (`2bd5e81`). Q1 = A, Q2 = A and Q3 = A, F1–F6 and R1–R5 are applied.
+No `[NEEDS CLARIFICATION]` markers remain. Verification status at closeout (2026-12-02):
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Track**: Full SDD (booking creation, editing, availability, conflict handling and checkout integrity).
 

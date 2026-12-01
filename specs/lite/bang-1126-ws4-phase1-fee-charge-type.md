@@ -1,8 +1,9 @@
 # WS4 Phase 1 — Fee Supports charge type (Fee / Tax)
 
 **Track:** Lightweight SDD. The change is fee-support management and display only: no fee amount, calculation,
-checkout or transaction change. **Status:** Approved 2026-11-30, including the edit-payload refinement. Implemented
-and awaiting final review (uncommitted). **Date:** 2026-11-30.
+checkout or transaction change. **Status:** Approved 2026-11-30, including the edit-payload refinement. Implemented,
+reviewed and committed (`a98bd1c`). **Date:** 2026-11-30. Verification status at closeout (2026-12-02):
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Implementation notes (2026-11-30):**
 - Display mapping (`normalizeFeeChargeType`) and the save decision (`feeChargeTypePayload`) are separate functions

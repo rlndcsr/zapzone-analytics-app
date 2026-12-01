@@ -4,7 +4,9 @@
 pricing change. The customer-facing Party Organizer stays out of scope (approved decision D4).
 
 **Status:** Approved 2026-12-01 with decisions D1–D2 and refinements F1–F3 (below). Implemented and verified
-automatically on 2026-12-01; awaiting final developer review. Integration and device checks are pending.
+automatically on 2026-12-01, then reviewed and committed (`6e5e699`). Integration and scenario-level device checks are
+pending; see [Testing and quality §4.1](../../docs/architecture/testing-and-quality.md) for the status at closeout
+(2026-12-02).
 
 **Parity source:** Web Admin `47b70b1` (BANG handoff 11-26), Backend `2bbd0fa`, Mobile base `2bd5e81`.
 - Web Admin's checkout is now `0c2c955`: 11 later commits ("fix form validation issues", PayPal and Stripe card

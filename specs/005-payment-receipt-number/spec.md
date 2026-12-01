@@ -3,8 +3,10 @@
 **Feature Branch**: None created. Spec directory `005-payment-receipt-number`. Creating a branch was not authorised,
 and no `before_specify` hook is registered (`.specify/extensions.yml` does not exist).
 
-**Created**: 2026-12-01 | **Status**: Approved 2026-12-01 with the final refinements for F1–F6, then implemented
-(uncommitted). See [plan.md](plan.md) for the verification status. No `[NEEDS CLARIFICATION]` markers remain.
+**Created**: 2026-12-01 | **Status**: Approved 2026-12-01 with the final refinements for F1–F6, then implemented,
+reviewed and committed (`d4964e9`). See [plan.md](plan.md) for the verification status, and
+[Testing and quality §4.1](../../docs/architecture/testing-and-quality.md) for the status at closeout (2026-12-02). No
+`[NEEDS CLARIFICATION]` markers remain.
 
 **Track**: Full SDD. The work changes what staff are told about recorded money, the request bodies of six
 payment-recording flows, and their failure handling.

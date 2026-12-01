@@ -2,7 +2,8 @@
 
 **Track:** Lightweight SDD. Mobile only requests and displays figures the Backend calculates and classifies. There
 is no client-side financial calculation, channel classification, aggregation rule or transaction change.
-**Status:** Approved 2026-12-01. Implemented and awaiting final review (uncommitted). **Date:** 2026-12-01.
+**Status:** Approved 2026-12-01. Implemented, reviewed and committed (`b738211`). **Date:** 2026-12-01. Verification
+status at closeout (2026-12-02): [Testing and quality §4.1](../../docs/architecture/testing-and-quality.md).
 
 **Implementation notes (2026-12-01):**
 - **Shared helpers:** `src/lib/analytics/receipts.ts` (mapping, `receiptFigure`, `signedMoney`, ranking, labels),

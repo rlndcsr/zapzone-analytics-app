@@ -8,7 +8,7 @@
 **Status**: Conditionally approved 2026-12-01, with the final refinements applied. The analysis gate passed (see
 [tasks.md](tasks.md) "Analysis").
 
-**Implemented 2026-12-01** (uncommitted, awaiting final review): T001–T023 done; T024 (integration I001–I004, device
+**Implemented 2026-12-01**, reviewed and committed (`d4964e9`): T001–T023 done; T024 (integration I001–I004, device
 D001–D007) pending.
 - **Tests**: 2,346 pass (2,295 + 51), then 2,351 after the final verification R1–R6 corrections:
   - success status exposed via `onSuccessStatus` (201 new vs 200 matching);

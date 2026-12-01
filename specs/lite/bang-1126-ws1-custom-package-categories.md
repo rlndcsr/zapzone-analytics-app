@@ -1,6 +1,6 @@
 # WS1 — Custom-package categories compatibility
 
-**Track:** Lightweight SDD · **Status:** Approved 2026-11-29; implemented, awaiting final review (uncommitted) · **Date:** 2026-11-29
+**Track:** Lightweight SDD · **Status:** Approved 2026-11-29; implemented, reviewed and committed (`3f363df`) · **Date:** 2026-11-29 · Verification status at closeout (2026-12-02): [Testing and quality §4.1](../../docs/architecture/testing-and-quality.md)
 **Parity source:** Web Admin `47b70b1` (BANG handoff 11-26) · Backend `2bbd0fa` · Mobile base `83672a6`
 
 ## Problem and evidence

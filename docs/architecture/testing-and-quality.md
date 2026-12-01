@@ -2,7 +2,7 @@
 
 > **Purpose:** Record the test, type-check and lint tooling that exists, what the automated tests cover, and what is not covered.
 > **Status:** Baseline (descriptive) — documents existing behaviour; not a requirements source
-> **Last reviewed:** 2026-11-25
+> **Last reviewed:** 2026-11-25 (§4.1 added 2026-12-02 at Mobile `6e5e699`; §4.1 records commands that were run)
 > **Inspected revisions:** Mobile `973d281`
 > **Scope & limitations:** Static inspection of `package.json`, `tsconfig.json`, `eslint.config.js`, `.vscode/settings.json`, and the 143 test files (file list + top-level `describe` names; a sample read in full). **No test, type-check or lint command was run** — nothing here asserts that any of them pass. CI services outside the repo were not inspected.
 > **Related:** [Architecture overview](../ARCHITECTURE.md) · [Development guidelines](../DEVELOPMENT_GUIDELINES.md) · [Known limitations](../KNOWN_LIMITATIONS.md) · [UI, navigation & styling](ui-navigation-and-styling.md) · [Native integrations](native-integrations.md) · [Platform & release](platform-and-release.md)
@@ -53,7 +53,24 @@ All tests are pure-logic unit tests. No mocks, spies or `fetch` stubs were found
 
 ## 4. Manual / device verification practice
 
-None is documented in the repo (no test plan, checklist, release QA notes or device matrix). `README.md` is the unmodified create-expo-app template. `docs/MAX_UPDATE_DEPTH_DEBUG_REPORT.md` is an incident write-up, not a test procedure.
+As of the 2026-11-25 baseline, none was documented in the repo (no test plan, checklist, release QA notes or device matrix). `README.md` is the unmodified create-expo-app template. `docs/MAX_UPDATE_DEPTH_DEBUG_REPORT.md` is an incident write-up, not a test procedure. §4.1 adds the BANG Handoff 11-26 record.
+
+### 4.1 BANG Handoff 11-26 verification status (closeout, 2026-12-02)
+
+**Scope:** Feature 002 (`83672a6`) and the eight BANG Handoff 11-26 development stages: WS1 (`3f363df`), WS2 Phase 1 (`78b7d06`, Feature 003), WS4 Phase 1 (`a98bd1c`), WS4 Phase 2 (`9a7387f`, Feature 004), WS3 (`b738211`), WS5 (`d4964e9`, Feature 005), WS2 Phase 2 (`2bd5e81`, Feature 006) and WS6 (`6e5e699`). Mobile `main` at `6e5e699`.
+
+| Evidence | Status |
+|---|---|
+| Implementation | All eight stages are implemented, reviewed by the developer and committed. |
+| Automated regression (2026-12-02, `6e5e699`) | `npm test`: 2,435 pass, 0 fail. `npx tsc --noEmit`: only the 2 baseline errors (`src/app/payments/payments.tsx` L366, L367). `npm run lint`: 0 errors, 46 warnings, identical line by line to the baseline. `git diff --check`: clean. These tests exercise pure helpers; they don't prove device behaviour, database persistence or payment reconciliation. |
+| Developer Android testing | The developer personally tested the app on an Android phone after each development-stage commit. **The scenarios covered were not recorded**, so this testing isn't scenario-level evidence for any specific check. |
+| Integration checks (non-production server) | **Unverified.** None has execution evidence. They need an authorised non-production Backend at `2bbd0fa` or later with its migrations, and synthetic data only. |
+| Exceptional device scenarios | **Unverified** without specific execution evidence: unknown outcomes (network loss mid-request), account switch during a pending request, older or unmigrated Backend, conflict approvals, refund/void timeouts, the Feature 002 fake-server matrix. |
+
+**How to use this record:**
+- The pending checks keep their original identifiers in each specification: Feature 002 T035–T037 and M1–M22; Feature 003 D001–D006; Feature 004 I001–I004 and D001; Feature 005 T024 (D001–D007, I001–I004); Feature 006 T021 (D001–D007, I001–I006); and the Verification sections of the lite specs for WS1, WS4 Phase 1, WS3 and WS6. None is marked complete.
+- Don't repeat routine happy-path checks the developer has already exercised on Android just to re-confirm them. When a check is executed for the record, capture per-scenario evidence (screen recording or screenshots plus the server request log or a database read-back) and mark only that check complete.
+- Release prerequisites for this work are in [Platform and release §10](platform-and-release.md).
 
 ## 5. Regression risk areas (highest first)
 
