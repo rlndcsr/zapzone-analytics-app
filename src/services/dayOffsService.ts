@@ -205,6 +205,9 @@ export type DayOffFilters = {
   isRecurring?: boolean;
   sortBy?: "date" | "created_at" | "updated_at";
   sortOrder?: "asc" | "desc";
+  /** YYYY-MM-DD; both must be set to filter by date range. */
+  startDate?: string;
+  endDate?: string;
 };
 
 export type DayOffListResult = {
@@ -232,6 +235,10 @@ function buildParams(
   if (filters.locationWideOnly) params.append("location_wide_only", "1");
   if (filters.isRecurring != null)
     params.append("is_recurring", filters.isRecurring ? "1" : "0");
+  if (filters.startDate && filters.endDate) {
+    params.append("start_date", filters.startDate);
+    params.append("end_date", filters.endDate);
+  }
   return params;
 }
 
@@ -311,17 +318,24 @@ export async function createDayOff(
   return mapDayOff(res.data);
 }
 
-/** PUT /api/day-offs/{id} — update a blocked date. */
+/** PUT /api/day-offs/{id} — update a blocked date. The reply says "Nothing changed"
+ *  when it was a no-op, and lists older same-day blocks merged into this one. */
 export async function updateDayOff(
   token: string,
   id: number,
   payload: Partial<DayOffPayload>,
-): Promise<DayOff> {
-  const res = await apiRequest<{ success: boolean; data: RawDayOff }>(
-    `/api/day-offs/${id}`,
-    { method: "PUT", token, body: payload },
-  );
-  return mapDayOff(res.data);
+): Promise<{ dayOff: DayOff | null; message: string | null; mergedIds: number[] }> {
+  const res = await apiRequest<{
+    success: boolean;
+    message?: string | null;
+    data?: RawDayOff | null;
+    merged_day_off_ids?: number[] | null;
+  }>(`/api/day-offs/${id}`, { method: "PUT", token, body: payload });
+  return {
+    dayOff: res?.data ? mapDayOff(res.data) : null,
+    message: res?.message ?? null,
+    mergedIds: res?.merged_day_off_ids ?? [],
+  };
 }
 
 /** DELETE /api/day-offs/{id} — remove a blocked date. */

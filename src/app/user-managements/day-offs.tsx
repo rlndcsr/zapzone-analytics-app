@@ -31,12 +31,23 @@ import {
   describeOperatingWindow,
   operatingWindowError,
 } from "../../lib/dayOffClosure";
+import { Toast, type ToastType } from "../../components/ui/Toast";
+import { ApiError } from "../../lib/api";
 import {
   blockFormError,
+  blockFormErrors,
   blockPayload,
+  blockUpdatedMessage,
+  blockUpdatePayload,
+  combinesWithPartners,
+  olderPartnersOf,
+  recordedRoleLabel,
+  SCOPE_FIELD,
+  windowFromSource,
   type BlockFormInput,
   type WindowChoice,
 } from "../../lib/dayOffs/blockForm";
+import { useTransientAlert } from "../../lib/hooks/useTransientAlert";
 import { useDayOffs } from "../../lib/hooks/useDayOffs";
 import { useLocationOptions } from "../../lib/hooks/useLocationOptions";
 import { useActiveLocation } from "../../lib/location/activeLocationStore";
@@ -49,6 +60,7 @@ import {
   bulkDeleteDayOffs,
   createDayOff,
   deleteDayOff,
+  fetchDayOffs,
   updateDayOff,
   type BlockScope,
   type DayOff,
@@ -92,7 +104,7 @@ const SORT_ORDER_OPTIONS: { label: string; value: SortOrder }[] = [
 
 /** What a block applies to — one kind of item per block (web BlockingScope). */
 type BlockingScope = BlockScope;
-type ResourceOption = { id: number; name: string; locationName?: string };
+type ResourceOption = { id: number; name: string; category?: string | null };
 
 /** Same five tiles, order and copy as the web block form's scope grid. */
 const SCOPE_OPTIONS: {
@@ -120,11 +132,12 @@ const SCOPE_REQUIRES: Record<
   events: ["events"],
 };
 
+/** The picker's label — the web uses the scope tile's own name. */
 const RESOURCE_LABEL = {
-  packages: { title: "Select Packages", loading: "Loading packages...", empty: "No active packages found", error: "Please select at least one package." },
-  rooms: { title: "Select Spaces", loading: "Loading spaces...", empty: "No available spaces found", error: "Please select at least one space." },
-  attractions: { title: "Select Attractions", loading: "Loading attractions...", empty: "No active attractions found", error: "Please select at least one attraction." },
-  events: { title: "Select Events", loading: "Loading events...", empty: "No active events found", error: "Please select at least one event." },
+  packages: { title: "Birthday packages" },
+  rooms: { title: "Rooms" },
+  attractions: { title: "Attractions" },
+  events: { title: "Events" },
 } as const;
 
 /* ------------------------------------------------------------------ dates -- */
@@ -281,45 +294,90 @@ function LocationGrid({
   );
 }
 
-/** Scrollable checkbox list of packages / spaces / attractions / events. */
+/** Inline field error, as under each web form field. */
+function FieldError({ message }: { message?: string | null }) {
+  if (!message) return null;
+  return <Text className="mt-1 text-xs text-red-600 dark:text-red-400">{message}</Text>;
+}
+
+/** Small bordered quick-pick button (web "Select all" / "Clear"). */
+function MiniButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      className="rounded-md border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 active:bg-gray-50 dark:active:bg-neutral-800"
+    >
+      <Text className="text-xs text-gray-700 dark:text-gray-200">{label}</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * The web block form's item picker: "{Kind} * (n chosen)" with All Birthday
+ * packages / Select all / Clear, a scrolling checklist with each item's
+ * category on the right, and a note when chosen items are no longer active.
+ */
 function ResourceChecklist({
   kind,
   options,
   selectedIds,
   loading,
-  showLocation,
+  error,
   onToggle,
+  onSetItems,
 }: {
   kind: keyof typeof RESOURCE_LABEL;
   options: ResourceOption[];
   selectedIds: Set<number>;
   loading: boolean;
-  showLocation: boolean;
+  error?: string;
   onToggle: (id: number) => void;
+  onSetItems: (ids: number[]) => void;
 }) {
   const label = RESOURCE_LABEL[kind];
+  const chosen = [...selectedIds];
+  const birthdayIds =
+    kind === "packages"
+      ? options
+          .filter((item) => (item.category ?? "").toLowerCase().includes("birthday"))
+          .map((item) => item.id)
+      : [];
+  const hasInactive =
+    !loading && options.length > 0 && chosen.some((id) => !options.some((o) => o.id === id));
   return (
-    <View className="mb-3">
-      <Text className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
-        {label.title}
-        <Text className="text-red-500"> *</Text>
-      </Text>
-      {loading ? (
-        <Text className="text-sm text-gray-500 dark:text-gray-400 py-2">
-          {label.loading}
+    <View className="mt-3">
+      <View className="flex-row flex-wrap items-center justify-between gap-2 mb-2">
+        <Text className="text-xs font-medium text-gray-700 dark:text-gray-200">
+          {label.title}
+          <Text className="text-red-500"> *</Text>
+          {chosen.length > 0 && (
+            <Text className="text-gray-500 dark:text-gray-400">{` (${chosen.length} chosen)`}</Text>
+          )}
         </Text>
+        <View className="flex-row flex-wrap gap-1">
+          {birthdayIds.length > 0 && (
+            <MiniButton
+              label="All Birthday packages"
+              onPress={() => onSetItems([...chosen, ...birthdayIds])}
+            />
+          )}
+          {options.length > 0 && (
+            <MiniButton label="Select all" onPress={() => onSetItems(options.map((o) => o.id))} />
+          )}
+          {chosen.length > 0 && <MiniButton label="Clear" onPress={() => onSetItems([])} />}
+        </View>
+      </View>
+      {loading ? (
+        <Text className="text-sm text-gray-500 dark:text-gray-400">Loading…</Text>
       ) : options.length === 0 ? (
-        <Text className="text-sm text-gray-500 dark:text-gray-400 py-2">
-          {label.empty}
+        <Text className="text-sm text-gray-500 dark:text-gray-400">
+          Nothing to choose at this location.
         </Text>
       ) : (
-        // max-h mirrors the web's `max-h-32 overflow-y-auto` scroll box.
-        <View className="rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 overflow-hidden">
-          <ScrollView
-            style={{ maxHeight: 168 }}
-            nestedScrollEnabled
-            showsVerticalScrollIndicator
-          >
+        // max-h mirrors the web's `max-h-44 overflow-y-auto` scroll box.
+        <View className="rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 overflow-hidden">
+          <ScrollView style={{ maxHeight: 176 }} nestedScrollEnabled showsVerticalScrollIndicator>
             {options.map((option, idx) => {
               const checked = selectedIds.has(option.id);
               return (
@@ -328,39 +386,64 @@ function ResourceChecklist({
                   onPress={() => onToggle(option.id)}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked }}
-                  className={`flex-row items-center gap-2.5 px-3.5 py-2.5 active:bg-gray-50 dark:active:bg-neutral-800 ${
-                    idx > 0
-                      ? "border-t border-gray-100 dark:border-neutral-800"
-                      : ""
+                  className={`flex-row items-center gap-2 px-3 py-2.5 active:bg-gray-50 dark:active:bg-neutral-800 ${
+                    idx > 0 ? "border-t border-gray-100 dark:border-neutral-800" : ""
                   }`}
                 >
                   <Feather
                     name={checked ? "check-square" : "square"}
-                    size={18}
+                    size={16}
                     color={checked ? PRIMARY : "#9CA3AF"}
                   />
-                  <View className="flex-1">
-                    <Text
-                      className="text-sm text-gray-700 dark:text-gray-100"
-                      numberOfLines={1}
-                    >
-                      {option.name}
+                  <Text className="flex-1 text-sm text-gray-800 dark:text-gray-100" numberOfLines={1}>
+                    {option.name}
+                  </Text>
+                  {!!option.category && (
+                    <Text className="text-xs text-gray-400 dark:text-gray-500" numberOfLines={1}>
+                      {option.category}
                     </Text>
-                    {showLocation && !!option.locationName && (
-                      <Text
-                        className="text-xs text-gray-400 dark:text-gray-500"
-                        numberOfLines={1}
-                      >
-                        {option.locationName}
-                      </Text>
-                    )}
-                  </View>
+                  )}
                 </Pressable>
               );
             })}
           </ScrollView>
         </View>
       )}
+      {hasInactive && (
+        <Text className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+          Some chosen items are no longer active at this location; they stay on the block until you clear them.
+        </Text>
+      )}
+      <FieldError message={error} />
+    </View>
+  );
+}
+
+/** The web's "Recorded as" panel: who the save is recorded under. */
+function RecordedAsCard({
+  name,
+  role,
+  originallySetBy,
+}: {
+  name: string;
+  role: string;
+  originallySetBy?: string | null;
+}) {
+  return (
+    <View className="flex-row items-start gap-2 rounded-lg border border-gray-200 dark:border-neutral-700 bg-gray-50 dark:bg-neutral-800/40 px-3 py-2 mb-4">
+      <Feather name="shield" size={15} color="#4B5563" style={{ marginTop: 2 }} />
+      <View className="flex-1">
+        <Text className="text-sm text-gray-700 dark:text-gray-200">
+          Recorded as{" "}
+          <Text className="font-semibold text-gray-900 dark:text-white">{name}</Text>
+          {!!role && <Text className="text-gray-500 dark:text-gray-400">{` · ${role}`}</Text>}
+        </Text>
+        {!!originallySetBy && (
+          <Text className="text-xs text-gray-500 dark:text-gray-400">
+            Originally set by {originallySetBy}
+          </Text>
+        )}
+      </View>
     </View>
   );
 }
@@ -435,7 +518,9 @@ function WindowFields({
   onPickCloses,
   onClearOpens,
   onClearCloses,
+  errors,
 }: {
+  errors?: Record<string, string>;
   choice: WindowChoice | null;
   opensAt: string;
   closesAt: string;
@@ -446,6 +531,13 @@ function WindowFields({
   onClearCloses: () => void;
 }) {
   const problem = choice === "operating_window" ? operatingWindowError(opensAt, closesAt) : null;
+  // The web's plain-English preview under "When".
+  const preview =
+    choice === "full_day"
+      ? "Closed all day — nothing can be booked online."
+      : choice === "operating_window" && !problem
+        ? `${describeOperatingWindow(opensAt, closesAt)}. ${describeBlockedPeriod(opensAt, closesAt)}.`
+        : null;
   return (
     <>
       <View className="gap-2 mb-1">
@@ -506,15 +598,17 @@ function WindowFields({
           </View>
         </View>
       )}
-      {choice === "operating_window" && problem && (opensAt || closesAt) ? (
+      <FieldError message={errors?.block_type} />
+      {choice === "operating_window" && problem && (opensAt || closesAt || errors?.opens_at) ? (
         <Text className="text-xs text-red-600 dark:text-red-400 mt-2">{problem}</Text>
-      ) : choice === "operating_window" && !problem ? (
-        <Text className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-          {`${describeOperatingWindow(opensAt, closesAt)} · ${describeBlockedPeriod(opensAt, closesAt)}`}
-        </Text>
-      ) : choice === "full_day" ? (
-        <Text className="text-xs text-gray-500 dark:text-gray-400 mt-2">Closed all day</Text>
       ) : null}
+      <FieldError message={errors?.closes_at} />
+      {preview && (
+        <View className="flex-row items-start gap-1.5 mt-2">
+          <Feather name="check-circle" size={13} color="#6B7280" style={{ marginTop: 1 }} />
+          <Text className="flex-1 text-xs text-gray-600 dark:text-gray-400">{preview}</Text>
+        </View>
+      )}
     </>
   );
 }
@@ -525,11 +619,13 @@ function GroupAndReasonFields({
   reason,
   onGroupName,
   onReason,
+  errors,
 }: {
   groupName: string;
   reason: string;
   onGroupName: (text: string) => void;
   onReason: (text: string) => void;
+  errors?: Record<string, string>;
 }) {
   const input =
     "rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-3 text-sm text-gray-900 dark:text-white";
@@ -542,8 +638,10 @@ function GroupAndReasonFields({
         maxLength={150}
         placeholder="e.g. Acme Corp holiday party"
         placeholderTextColor="#9CA3AF"
-        className={`${input} mb-4`}
+        className={input}
       />
+      <FieldError message={errors?.group_name} />
+      <View className="mb-4" />
       <FieldLabel required>Reason</FieldLabel>
       <TextInput
         value={reason}
@@ -553,6 +651,7 @@ function GroupAndReasonFields({
         placeholderTextColor="#9CA3AF"
         className={input}
       />
+      <FieldError message={errors?.reason} />
     </>
   );
 }
@@ -639,10 +738,13 @@ type FormState = {
   source: DayOff | null;
   /** Web "Copy to another date": a new block pre-filled from another one. */
   copy: boolean;
+  /** Other older-format blocks for the same day; the server merges them in on save. */
+  partners: DayOff[];
 };
 
 const emptyForm = (locationId: number | null): FormState => ({
   copy: false,
+  partners: [],
   id: null,
   date: "",
   reason: "",
@@ -728,6 +830,10 @@ const DayOffs = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [form, setForm] = useState<FormState>(() => emptyForm(ownLocationId));
   const [saving, setSaving] = useState(false);
+  // The web form's inline field errors and the server's message, shown in the sheet.
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [formServerError, setFormServerError] = useState<string | null>(null);
+  const [toast, showToast] = useTransientAlert<{ message: string; type: ToastType }>();
 
   // Web page tabs: the blocks list, or every block's change history.
   const [tab, setTab] = useState<"blocks" | "history">("blocks");
@@ -831,6 +937,8 @@ const DayOffs = () => {
           : ownLocationId,
       ),
     );
+    setFormErrors({});
+    setFormServerError(null);
     setSheet("form");
   }, [isCompanyAdmin, ownLocationId, locationFilter, locations]);
 
@@ -838,21 +946,24 @@ const DayOffs = () => {
    * Edit fills the form from the block; Copy (web "Copy to another date") fills
    * it the same way but as a new block with no date, so it saves as a create.
    */
-  const openFromBlock = useCallback((d: DayOff, copy: boolean) => {
-    // An older closed-hours block has to be re-chosen as a full day or one window (web form).
-    const windowChoice: WindowChoice | null =
-      d.blockType === "legacy_closure" ? null : d.blockType;
+  const fillFromBlock = useCallback((d: DayOff, copy: boolean, partners: DayOff[]) => {
+    // The web's windowFromSource: an older "Closed until 3:00 PM" starts as open
+    // from 3:00 PM (combined with its same-day partner when there is one).
+    const initialWindow = windowFromSource(d, partners);
+    setFormErrors({});
+    setFormServerError(null);
     setForm({
       id: copy ? null : d.id,
       copy,
+      partners: copy ? [] : partners,
       date: copy ? "" : d.date || ymd(new Date()),
       reason: d.reason ?? "",
       groupName: d.groupName ?? "",
       locationId: d.locationId,
       isRecurring: d.isRecurring,
-      windowChoice,
-      opensAt: d.opensAt ?? "",
-      closesAt: d.closesAt ?? "",
+      windowChoice: initialWindow.choice,
+      opensAt: initialWindow.opensAt,
+      closesAt: initialWindow.closesAt,
       // A block that covered more than one kind keeps only the kind chosen now.
       scope: d.scope === "mixed" ? null : d.scope,
       // The edit-only notices (older format, mixed scope, set by) read `source`.
@@ -867,8 +978,43 @@ const DayOffs = () => {
     setSheet("form");
   }, []);
 
-  const openEdit = useCallback((d: DayOff) => openFromBlock(d, false), [openFromBlock]);
-  const openCopy = useCallback((d: DayOff) => openFromBlock(d, true), [openFromBlock]);
+  /**
+   * The web's openEdit: an older-format block first looks up the other older
+   * blocks for that day, which the server merges into it on save.
+   */
+  const openEdit = useCallback(
+    async (d: DayOff) => {
+      if (d.blockType !== "legacy_closure") {
+        fillFromBlock(d, false, []);
+        return;
+      }
+      const day = d.date.split("T")[0];
+      let candidates: DayOff[] = dayOffs;
+      const token = getToken();
+      if (token) {
+        try {
+          const sameDay = await fetchDayOffs(
+            token,
+            {
+              locationId: d.locationId ?? undefined,
+              startDate: day,
+              endDate: day,
+              sortBy: "date",
+              sortOrder: "asc",
+            },
+            1,
+            100,
+          );
+          candidates = [...sameDay.dayOffs, ...dayOffs];
+        } catch {
+          candidates = dayOffs;
+        }
+      }
+      fillFromBlock(d, false, olderPartnersOf(d, candidates));
+    },
+    [dayOffs, fillFromBlock],
+  );
+  const openCopy = useCallback((d: DayOff) => fillFromBlock(d, true, []), [fillFromBlock]);
 
   const confirmDelete = useCallback(
     (d: DayOff) => {
@@ -898,35 +1044,49 @@ const DayOffs = () => {
     [refetch],
   );
 
+  /** The web form's submit: inline field errors, then save with the web's messages. */
   const saveForm = useCallback(async () => {
     if (saving) return;
+    setFormServerError(null);
     const input = blockInput(form);
-    const problem = blockFormError(input, form.date ? [form.date] : []);
-    if (problem) {
-      Alert.alert("Check the block", problem);
-      return;
-    }
-    // An edit sends the whole block, as the web form does.
-    const payload = blockPayload(input, form.date);
+    const editing = form.id != null;
+    // An existing yearly Feb 29 block may stay on its own date (web validate).
+    const keepsOwnLeapDay =
+      editing && !!form.source?.isRecurring && (form.source.date ?? "").split("T")[0] === form.date;
+    const found = blockFormErrors(input, form.date ? [form.date] : [], { keepsOwnLeapDay });
+    setFormErrors(found);
+    if (Object.keys(found).length > 0) return;
 
     setSaving(true);
     try {
-      if (form.id != null) {
-        await updateDayOff(getToken() ?? "", form.id, payload);
+      if (editing) {
+        // The web drops location_id from an edit: a block keeps its location.
+        const result = await updateDayOff(
+          getToken() ?? "",
+          form.id as number,
+          blockUpdatePayload(input, form.date),
+        );
+        const { message, type } = blockUpdatedMessage(result.message, result.mergedIds.length);
+        showToast({ message, type });
       } else {
-        await createDayOff(getToken() ?? "", payload);
+        await createDayOff(getToken() ?? "", blockPayload(input, form.date));
+        showToast({ message: "Block saved.", type: "success" });
       }
       setSheet(null);
       refetch();
     } catch (err) {
-      Alert.alert(
-        "Save failed",
-        err instanceof Error ? err.message : "Could not save this block.",
-      );
+      const fields: Record<string, string> = {};
+      if (err instanceof ApiError) {
+        Object.entries(err.fieldErrors ?? {}).forEach(([key, messages]) => {
+          if (Array.isArray(messages) && messages[0]) fields[key] = messages[0];
+        });
+      }
+      setFormErrors(fields);
+      setFormServerError(err instanceof Error && err.message ? err.message : "Could not save this block.");
     } finally {
       setSaving(false);
     }
-  }, [form, saving, refetch]);
+  }, [form, saving, refetch, showToast]);
 
   const rowActions = useMemo<DayOffRowActions>(
     () => ({
@@ -1070,24 +1230,12 @@ const DayOffs = () => {
           // inactive rows here to match the web's `is_active: true` query.
           packages: pkgs
             .filter((p) => p.status === "active")
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              locationName: p.locationName,
-            })),
+            .map((p) => ({ id: p.id, name: p.name, category: p.category || null })),
           rooms: rooms.map((r) => ({ id: r.id, name: r.name })),
-          attractions: attractions.map((a) => ({
-            id: a.id,
-            name: a.name,
-            locationName: a.locationName,
-          })),
+          attractions: attractions.map((a) => ({ id: a.id, name: a.name })),
           events: events
             .filter((e) => e.status === "active")
-            .map((e) => ({
-              id: e.id,
-              name: e.name,
-              locationName: e.locationName,
-            })),
+            .map((e) => ({ id: e.id, name: e.name })),
         });
       })
       .finally(() => {
@@ -1125,6 +1273,15 @@ const DayOffs = () => {
 
   const toggleBulkResource = useCallback((kind: ResourceKind, id: number) => {
     setBulkSelection((prev) => toggleIn(prev, kind, id));
+  }, []);
+
+  /** Web setItems: replace one kind's choices (Select all / Clear / All Birthday packages). */
+  const setFormResources = useCallback((kind: ResourceKind, ids: number[]) => {
+    setForm((f) => ({ ...f, selection: { ...f.selection, [kind]: new Set(ids) } }));
+  }, []);
+
+  const setBulkResources = useCallback((kind: ResourceKind, ids: number[]) => {
+    setBulkSelection((prev) => ({ ...prev, [kind]: new Set(ids) }));
   }, []);
 
   const bulkCreate = useCallback(async () => {
@@ -1645,11 +1802,50 @@ const DayOffs = () => {
         visible={sheet === "form"}
         onClose={() => (saving ? undefined : setSheet(null))}
         title={form.id != null ? "Edit block" : form.copy ? "Copy block" : "Add a block"}
+        subtitle="Guests cannot buy online during a block. Staff are warned before booking inside one."
       >
-        <ScrollView className="px-5 pb-8" showsVerticalScrollIndicator={false}>
-          {/* Location (company admin) — inline card grid, as on the web */}
-          {isCompanyAdmin && (
-            <>
+        {/* Same order as the web AvailabilityBlockForm: notices, Recorded as,
+            Location, Date, What, When, name + reason, repeat, then actions. */}
+        <ScrollView
+          className="px-5 pb-8"
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {/* Older blocks have to be re-chosen in the current format. */}
+          {form.id != null && form.source?.blockType === "legacy_closure" && (
+            <Notice>
+              {`This block was saved in the older format (${form.source.durationLabel}). Choose a full-day closure or the hours it stays open; a day can no longer be split into two separate windows.${
+                form.partners.length > 0
+                  ? ` The other older block for this day (${form.partners
+                      .map((p) => p.durationLabel)
+                      .join(", ")}) is merged into this one when you save, as long as you keep the same date, repeat setting, location and items, and the new hours still include it.${
+                      combinesWithPartners(form.source, form.partners)
+                        ? " The hours below already combine both."
+                        : ""
+                    }`
+                  : ""
+              }`}
+            </Notice>
+          )}
+          {form.id != null && form.source?.scope === "mixed" && (
+            <Notice>
+              {`This block covered more than one kind of item (${form.source.scopeLabel}). Choose one kind to keep it on.`}
+            </Notice>
+          )}
+
+          <RecordedAsCard
+            name={recordedAs}
+            role={recordedRoleLabel(role)}
+            originallySetBy={
+              form.id != null && form.source?.setByName && form.source.setByName !== recordedAs
+                ? form.source.setByName
+                : null
+            }
+          />
+
+          {/* Location: chosen when an admin creates a block; an edit keeps its location. */}
+          {isCompanyAdmin && form.id == null ? (
+            <View className="mb-4">
               <FieldLabel required>Location</FieldLabel>
               <LocationGrid
                 locations={locations}
@@ -1659,56 +1855,44 @@ const DayOffs = () => {
                     ...f,
                     locationId: id,
                     // Selections belong to the previous location's resources.
-                    selection:
-                      f.locationId === id ? f.selection : emptySelection(),
+                    selection: f.locationId === id ? f.selection : emptySelection(),
                   }))
                 }
               />
-              <View className="mb-2" />
-            </>
+              <FieldError message={formErrors.location_id} />
+            </View>
+          ) : (
+            <Text className="text-sm text-gray-700 dark:text-gray-200 mb-4">
+              Location:{" "}
+              <Text className="font-semibold text-gray-900 dark:text-white">
+                {locations.find((l) => l.id === form.locationId)?.name ??
+                  form.source?.locationName ??
+                  currentUser?.location?.name ??
+                  "Not set"}
+              </Text>
+            </Text>
           )}
 
           {/* Date */}
-          <FieldLabel required>Date</FieldLabel>
-          <View className="mb-4">
+          <View className="mb-5">
+            <FieldLabel required>Date</FieldLabel>
             <PickerField
               icon="calendar"
               value={form.date ? prettyDate(form.date) : ""}
               placeholder="Select a date"
               onPress={() => setSheet("formDate")}
             />
+            <FieldError message={formErrors.date} />
           </View>
 
-          {/* Older blocks have to be re-chosen in the current format (web form notices). */}
-          {form.source?.blockType === "legacy_closure" && (
-            <Notice>
-              {`This block was saved in the older format (${form.source.durationLabel}). Choose a full-day closure or the hours it stays open; a day can no longer be split into two separate windows.`}
-            </Notice>
-          )}
-          {form.source?.scope === "mixed" && (
-            <Notice>
-              {`This block covered more than one kind of item (${form.source.scopeLabel}). Choose one kind to keep it on.`}
-            </Notice>
-          )}
-          <Text className="text-xs text-gray-500 dark:text-gray-400 mb-4">
-            Recorded as{" "}
-            <Text className="font-semibold text-gray-700 dark:text-gray-200">
-              {recordedAs}
-            </Text>
-            {form.source?.setByName && form.source.setByName !== recordedAs
-              ? ` · originally set by ${form.source.setByName}`
-              : ""}
-          </Text>
-
-          {/* What should be blocked? (scope) */}
-          <SectionCard>
-            <Text className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-3">
-              What should be blocked? <Text className="text-red-500">*</Text>
-            </Text>
+          {/* What should be blocked? */}
+          <View className="mb-5">
+            <FieldLabel required>What should be blocked?</FieldLabel>
             <ScopeGrid
               scope={form.scope}
               onChange={(scope) => setForm((f) => ({ ...f, scope }))}
             />
+            <FieldError message={formErrors.scope} />
             {formResourceKinds.map((kind) => (
               <ResourceChecklist
                 key={kind}
@@ -1716,33 +1900,34 @@ const DayOffs = () => {
                 options={resources[kind]}
                 selectedIds={form.selection[kind]}
                 loading={loadingResources}
-                showLocation={isCompanyAdmin}
+                error={formErrors[SCOPE_FIELD[kind]]}
                 onToggle={(id) => toggleFormResource(kind, id)}
+                onSetItems={(ids) => setFormResources(kind, ids)}
               />
             ))}
-          </SectionCard>
+          </View>
 
           {/* When: closed all day, or open only for set hours */}
-          <SectionCard>
-            <Text className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-3">
-              When <Text className="text-red-500">*</Text>
-            </Text>
+          <View className="mb-5">
+            <FieldLabel required>When</FieldLabel>
             <WindowFields
               choice={form.windowChoice}
               opensAt={form.opensAt}
               closesAt={form.closesAt}
+              errors={formErrors}
               onChoose={(windowChoice) => setForm((f) => ({ ...f, windowChoice }))}
               onPickOpens={() => setSheet("formOpens")}
               onPickCloses={() => setSheet("formCloses")}
               onClearOpens={() => setForm((f) => ({ ...f, opensAt: "" }))}
               onClearCloses={() => setForm((f) => ({ ...f, closesAt: "" }))}
             />
-          </SectionCard>
+          </View>
 
-          <View className="mb-4">
+          <View className="mb-5">
             <GroupAndReasonFields
               groupName={form.groupName}
               reason={form.reason}
+              errors={formErrors}
               onGroupName={(t) => setForm((f) => ({ ...f, groupName: t }))}
               onReason={(t) => setForm((f) => ({ ...f, reason: t }))}
             />
@@ -1751,43 +1936,50 @@ const DayOffs = () => {
           {/* Recurring */}
           <Pressable
             onPress={() => setForm((f) => ({ ...f, isRecurring: !f.isRecurring }))}
-            className="flex-row items-center gap-2 mb-6"
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: form.isRecurring }}
+            className="flex-row items-center gap-2 mb-5"
           >
             <Feather
               name={form.isRecurring ? "check-square" : "square"}
               size={18}
-              color={PRIMARY}
+              color={form.isRecurring ? PRIMARY : "#9CA3AF"}
             />
-            <Text className="text-sm font-medium text-gray-700 dark:text-gray-200">
+            <Text className="text-sm text-gray-800 dark:text-gray-200">
               Repeat every year on this date
             </Text>
           </Pressable>
 
-          <Pressable
-            onPress={saveForm}
-            disabled={saving}
-            className={`h-12 flex-row items-center justify-center gap-2 rounded-xl bg-[#0644C7] active:opacity-90 ${
-              saving ? "opacity-60" : ""
-            }`}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <Feather
-                  name={form.id != null ? "check" : "plus"}
-                  size={18}
-                  color="#FFFFFF"
-                />
-                <Text
-                  numberOfLines={1}
-                  className="text-base font-semibold text-white"
-                >
-                  {form.id != null ? "Save Changes" : "Add Day Off"}
-                </Text>
-              </>
-            )}
-          </Pressable>
+          {!!formServerError && (
+            <View className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 mb-5 dark:border-red-900/40 dark:bg-red-900/20">
+              <Text className="text-sm text-red-800 dark:text-red-300">{formServerError}</Text>
+            </View>
+          )}
+
+          {/* Actions — the web footer: Cancel and Save changes / Save block. */}
+          <View className="flex-row gap-3 border-t border-gray-100 dark:border-neutral-800 pt-4">
+            <Pressable
+              onPress={() => setSheet(null)}
+              disabled={saving}
+              accessibilityRole="button"
+              className="flex-1 h-12 items-center justify-center rounded-xl border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 active:opacity-70"
+            >
+              <Text className="text-base font-semibold text-gray-700 dark:text-gray-200">Cancel</Text>
+            </Pressable>
+            <Pressable
+              onPress={saveForm}
+              disabled={saving}
+              accessibilityRole="button"
+              className={`flex-1 h-12 flex-row items-center justify-center gap-2 rounded-xl bg-[#0644C7] active:opacity-90 ${
+                saving ? "opacity-60" : ""
+              }`}
+            >
+              {saving && <ActivityIndicator color="#FFFFFF" />}
+              <Text numberOfLines={1} className="text-base font-semibold text-white">
+                {form.id != null ? "Save changes" : "Save block"}
+              </Text>
+            </Pressable>
+          </View>
         </ScrollView>
       </BottomSheet>
 
@@ -1966,8 +2158,8 @@ const DayOffs = () => {
                 options={resources[kind]}
                 selectedIds={bulkSelection[kind]}
                 loading={loadingResources}
-                showLocation={isCompanyAdmin}
                 onToggle={(id) => toggleBulkResource(kind, id)}
+                onSetItems={(ids) => setBulkResources(kind, ids)}
               />
             ))}
           </SectionCard>
@@ -2078,6 +2270,11 @@ const DayOffs = () => {
           )}
         </ScrollView>
       </BottomSheet>
+
+      {/* The web's toast after a save ("Block updated.", "Nothing changed.", …). */}
+      {toast && (
+        <Toast message={toast.message} type={toast.type} onClose={() => showToast(null)} />
+      )}
     </View>
   );
 };
