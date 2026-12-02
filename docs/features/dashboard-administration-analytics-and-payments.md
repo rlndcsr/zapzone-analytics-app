@@ -288,15 +288,16 @@ Backend authorization for every `/api/users*` route (verified): route group `aut
 
 ## Employee PINs (staff PINs & terminals)
 - **Purpose:** Issue/clear/unlock staff PINs and manage shared PIN terminals' auto-lock.
-- **Implementation status:** Partially implemented · **Verification:** Source-verified; rules Test-backed (`src/lib/staffPins.test.ts`)
+- **Implementation status:** Implemented · **Verification:** Source-verified (terminal lock not yet device-tested); rules Test-backed (`src/lib/staffPins.test.ts`)
 
 | Route file | What the user does there |
 |---|---|
-| `src/app/user-managements/staff-pins.tsx` (`StaffPins`) | Search the roster; set a PIN (exactly the server length), remove a PIN, unlock a locked account; per terminal: set "Lock after" seconds (15–3600), disable idle lock, remove terminal |
+| `src/app/user-managements/staff-pins.tsx` (`StaffPins`) | Set this device up as a shared terminal ("This device", named, at the workspace location) or stop using it as one; search the roster; set a PIN (exactly the server length), remove a PIN, unlock a locked account; per terminal: set "Lock after" seconds (15–3600), disable idle lock, remove terminal |
 
 - **Roles:** screen loads only when `canManageStaffPins(role)` (company_admin / location_manager); backend routes `staff-pin/roster`, `staff-pin/users/{user}*`, `staff-terminals*` are `staff:company_admin|location_manager` (verified).
-- **Data sources:** `src/services/staffPinService.ts` — GET `/api/staff-pin/roster`, GET `/api/staff-pin/status` (PIN length), POST/DELETE `/api/staff-pin/users/{id}`, POST `/api/staff-pin/users/{id}/unlock`, GET `/api/staff-terminals`, PATCH/DELETE `/api/staff-terminals/{id}`. Revoked terminals are filtered client-side (`activeTerminals`).
-- **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/pins/StaffPins.tsx` — **Gap**: the web can set the current device up as a shared terminal ("This device"); Mobile has no terminal setup (KL-ADMIN-009).
+- **Data sources:** `src/services/staffPinService.ts` — GET `/api/staff-pin/roster`, GET `/api/staff-pin/status` (PIN length), POST/DELETE `/api/staff-pin/users/{id}`, POST `/api/staff-pin/users/{id}/unlock`, GET `/api/staff-terminals`, PATCH/DELETE `/api/staff-terminals/{id}`, POST `/api/staff-terminals` (set up this device); with the `X-Staff-Terminal` header: GET `/api/staff-pin/terminal-context`, POST `/api/staff-pin/unlock`, POST `/api/staff-pin/lock`. Revoked terminals are filtered client-side (`activeTerminals`).
+- **Terminal lock:** `src/lib/staffTerminal/terminalStore.ts` keeps the device id, terminal secret and lock flag in SecureStore; `src/components/staffTerminal/TerminalLockHost.tsx` (mounted in `src/app/_layout.tsx`) locks a signed-in session after the terminal's idle time (touches on the root view and in `CenterModal` count as activity; background time counts as idle), ends the token, holds signed-in requests while locked (`lib/api.ts`), and unlocks with a PIN — a different person goes through `/switch-account`. Touches inside other plain `Modal`s are not counted.
+- **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/pins/StaffPins.tsx` — **Parity**: "This device" set-up and the idle PIN lock (web `TerminalLockHost`) are implemented.
 - **Platform-specific behaviour:** `KeyboardAvoidingView` `padding` on iOS.
 - **Source references:** `staff-pins.tsx` (`load`, `act`); `src/lib/staffPins.ts` (`validateStaffPin`, `parseIdleSeconds`, `activeTerminals`).
 
@@ -435,7 +436,7 @@ Backend authorization for every `/api/users*` route (verified): route group `aut
 | KL-ADMIN-006 | Override PIN accepted as 4–6 digits on Mobile; backend requires exactly the configured PIN length |
 | KL-ADMIN-007 | Hub/screen role gating is navigation-only; screens do not self-guard |
 | KL-ADMIN-008 | Staff load-all silently stops at 20 pages × 100 per status pass |
-| KL-ADMIN-009 | Mobile cannot set the device up as a shared PIN terminal (web can) |
+| KL-ADMIN-009 | Resolved: Mobile can set the device up as a shared PIN terminal, with the idle PIN lock |
 | KL-ADMIN-010 | Backend users index scopes managers by account role/home `location_id`, not effective role |
 | KL-ANALYTICS-001 | Custom-range dashboard cache key ignores the dates |
 | KL-ANALYTICS-002 | Company-admin metrics/`locationStats` not company-filtered server-side; `location_id` not validated |

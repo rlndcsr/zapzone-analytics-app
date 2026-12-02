@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
+
+import { markTerminalActivity } from "../../lib/staffTerminal/terminalStore";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -93,6 +95,8 @@ export function CenterModal({
     >
       <View
         accessibilityViewIsModal
+        // A modal is its own native window, outside the root's touch tracking.
+        onTouchStart={markTerminalActivity}
         className="flex-1 items-center justify-center px-8"
       >
         <Animated.View

@@ -289,7 +289,7 @@ KL-PRICE-003, KL-PHOTO-001, KL-ADMIN-005, KL-PLAT-002, KL-PLAT-003, KL-UI-005.
 | KL-ADMIN-006 | Override PIN accepts 4–6 digits; server requires the exact configured length | Suspected | `overridePin.validateOverridePin`; `StaffPinService::pinRule` | 422 on short PINs | H | SV | Use the server length |
 | KL-ADMIN-007 | User-management screens rely on menu gating only | Limitation | Hub, `manage-accounts` | 403s on deep links | M | SV | Self-guard screens |
 | KL-ADMIN-008 | Staff load-all stops at 20 pages × 100 | Limitation | `fetchAllStaffUsers`, `fetchAllPages` | Silent truncation | M | SV | Surface it |
-| KL-ADMIN-009 | Can't set up a shared PIN terminal on Mobile (Web can) | Parity gap | Web `StaffPins.tsx` | Missing feature | H | SV | Decide scope |
+| KL-ADMIN-009 | ~~Can't set up a shared PIN terminal on Mobile (Web can)~~ Resolved 2026-12-02: "This device" set-up and idle PIN lock added | Parity gap | Web `StaffPins.tsx` | Resolved | H | SV | — |
 | KL-ADMIN-010 | Backend users list scopes managers by home location | Suspected | `UserController::index` | Possible over- or under-listing | L | SV | Backend review |
 | KL-ANALYTICS-001 | Custom-range dashboard cache ignores the dates | Suspected | `metricsCacheService.getCacheKey` | Shows another range's data | H | SV | Include dates in the key |
 | KL-ANALYTICS-002 | Company-admin metrics not company-filtered; `location_id` not validated | Security | `MetricsController::buildScopedPayload`, `getLocationStats` | Cross-tenant exposure if multi-company | M | SV | Security review |

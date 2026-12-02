@@ -26,14 +26,24 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CenterModal } from "../../components/ui/CenterModal";
+import { LocationWorkspaceSelector } from "../../components/ui/LocationWorkspaceSelector";
 import { StaffPinsTable } from "../../components/ui/StaffPinsTable";
 import { Toast, type ToastType } from "../../components/ui/Toast";
 import { useTransientAlert } from "../../lib/hooks/useTransientAlert";
+import { defaultFormLocationId } from "../../lib/location/activeLocationStore";
 import { getCurrentUser, getToken } from "../../lib/session";
 import {
+  clearStoredTerminal,
+  getDeviceId,
+  setStoredTerminal,
+  useStoredTerminal,
+} from "../../lib/staffTerminal/terminalStore";
+import {
   canManageStaffPins,
+  cleanTerminalLabel,
   DEFAULT_IDLE_SECONDS,
   DEFAULT_PIN_LENGTH,
+  DEFAULT_TERMINAL_LABEL,
   matchesStaffSearch,
   MAX_IDLE_SECONDS,
   MIN_IDLE_SECONDS,
@@ -42,6 +52,7 @@ import {
 } from "../../lib/staffPins";
 import {
   clearStaffPin,
+  enrollStaffTerminal,
   fetchStaffPinLength,
   fetchStaffPinRoster,
   fetchStaffTerminals,
@@ -128,12 +139,14 @@ function RowButton({
 
 function TerminalRow({
   terminal,
+  isThisDevice,
   disabled,
   onSaveIdle,
   onToggleDisabled,
   onRemove,
 }: {
   terminal: StaffTerminal;
+  isThisDevice: boolean;
   disabled: boolean;
   onSaveIdle: (seconds: number) => void;
   onToggleDisabled: (next: boolean) => void;
@@ -159,9 +172,18 @@ function TerminalRow({
     <View className="rounded-xl border border-gray-200 dark:border-neutral-700 p-4 mb-3">
       <View className="flex-row items-start justify-between gap-3">
         <View className="flex-1">
-          <Text className="font-semibold text-gray-900 dark:text-white" numberOfLines={1}>
-            {terminal.label}
-          </Text>
+          <View className="flex-row items-center gap-2">
+            <Text className="shrink font-semibold text-gray-900 dark:text-white" numberOfLines={1}>
+              {terminal.label}
+            </Text>
+            {isThisDevice && (
+              <View className="rounded-full bg-sky-100 dark:bg-sky-900/40 px-2 py-0.5">
+                <Text className="text-[11px] font-medium text-sky-800 dark:text-sky-300">
+                  This device
+                </Text>
+              </View>
+            )}
+          </View>
           <Text className="text-xs text-gray-500 dark:text-gray-400 mt-0.5" numberOfLines={1}>
             {terminal.location?.name ?? `Location ${terminal.location_id}`}
           </Text>
@@ -247,6 +269,10 @@ const StaffPins = () => {
   const [pinValue, setPinValue] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinSaving, setPinSaving] = useState(false);
+
+  const thisDevice = useStoredTerminal();
+  const [terminalLabel, setTerminalLabel] = useState(DEFAULT_TERMINAL_LABEL);
+  const [enrolling, setEnrolling] = useState(false);
 
   const load = useCallback(async () => {
     const token = getToken();
@@ -371,11 +397,80 @@ const StaffPins = () => {
           text: "Remove",
           style: "destructive",
           onPress: () =>
-            void act((t) => revokeStaffTerminal(t, terminal.id), `${terminal.label} removed.`),
+            void act(async (t) => {
+              await revokeStaffTerminal(t, terminal.id);
+              // Removing this device's own record ends its terminal role here too.
+              if (terminal.device_id === getDeviceId()) await clearStoredTerminal();
+            }, `${terminal.label} removed.`),
         },
       ],
     );
   };
+
+  /** The web's enrollThisDevice: register this install, keep the secret it returns. */
+  const enrollThisDevice = async () => {
+    const token = getToken();
+    if (!token) return;
+    const label = cleanTerminalLabel(terminalLabel);
+    if (!label) {
+      showToast({ message: "Give this terminal a name.", type: "error" });
+      return;
+    }
+    const locationId = defaultFormLocationId(getCurrentUser()?.location_id);
+    if (!locationId) {
+      showToast({
+        message: "Choose a location before setting this device up.",
+        type: "error",
+      });
+      return;
+    }
+    setBusy(true);
+    setEnrolling(true);
+    try {
+      const deviceId = getDeviceId();
+      const result = await enrollStaffTerminal(token, { deviceId, label, locationId });
+      await setStoredTerminal({
+        deviceId,
+        token: result.token,
+        label: result.terminal.label,
+        locationId: result.terminal.location_id,
+      });
+      showToast({ message: "This device is now a shared terminal.", type: "success" });
+      await load();
+    } catch (err) {
+      showToast({ message: errorMessage(err, "That did not work."), type: "error" });
+    } finally {
+      setEnrolling(false);
+      setBusy(false);
+    }
+  };
+
+  const confirmStopTerminal = () => {
+    Alert.alert(
+      "Stop using this device",
+      "This device will no longer lock or ask for a PIN.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Stop",
+          style: "destructive",
+          onPress: () => {
+            void clearStoredTerminal().then(() =>
+              showToast({ message: "This device is no longer a shared terminal.", type: "success" }),
+            );
+          },
+        },
+      ],
+    );
+  };
+
+  // This device first, like the web.
+  const sortedTerminals = useMemo(() => {
+    const id = getDeviceId();
+    return [...terminals].sort(
+      (a, b) => Number(b.device_id === id) - Number(a.device_id === id),
+    );
+  }, [terminals]);
 
   const visibleRoster = useMemo(
     () => roster.filter((entry) => matchesStaffSearch(entry, search)),
@@ -456,16 +551,71 @@ const StaffPins = () => {
                 </View>
               )}
 
-              {/* This device — a phone running this app is never a shared
-                  terminal; terminals are set up from the web admin on the
-                  machine itself. */}
+              {/* This device — the web's card: set this phone/tablet up as a
+                  shared terminal, or stop using it as one. */}
               <SectionCard icon="monitor" title="This device">
-                <Text className="text-sm text-gray-600 dark:text-gray-300">
-                  Shared terminals are set up from the web admin, on the
-                  computer that will be shared (Employee PINs › This device).
-                </Text>
+                {thisDevice ? (
+                  <View className="rounded-xl bg-gray-50 dark:bg-neutral-800/60 p-4 gap-3">
+                    <View>
+                      <Text className="font-semibold text-gray-900 dark:text-white">
+                        {thisDevice.label}
+                      </Text>
+                      <Text className="text-sm text-gray-600 dark:text-gray-300 mt-0.5">
+                        Set up as a shared terminal. It will lock when left idle.
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={confirmStopTerminal}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      className={`self-start h-10 items-center justify-center rounded-xl border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-4 active:opacity-70 ${
+                        busy ? "opacity-50" : ""
+                      }`}
+                    >
+                      <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                        Stop using this device as a terminal
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View>
+                    {/* Picks the location the terminal belongs to (company admins). */}
+                    <View className="mb-3">
+                      <LocationWorkspaceSelector />
+                    </View>
+                    <Text className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
+                      Name this terminal
+                    </Text>
+                    <TextInput
+                      value={terminalLabel}
+                      onChangeText={setTerminalLabel}
+                      placeholder={DEFAULT_TERMINAL_LABEL}
+                      placeholderTextColor="#9CA3AF"
+                      maxLength={120}
+                      accessibilityLabel="Name this terminal"
+                      className="h-11 rounded-xl border border-gray-300 dark:border-neutral-700 px-3 text-sm text-gray-900 dark:text-white"
+                    />
+                    <Pressable
+                      onPress={() => void enrollThisDevice()}
+                      disabled={busy}
+                      accessibilityRole="button"
+                      className={`mt-3 h-11 flex-row items-center justify-center gap-2 rounded-xl bg-[#0644C7] active:opacity-90 ${
+                        busy ? "opacity-60" : ""
+                      }`}
+                    >
+                      {enrolling ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Feather name="shield" size={16} color="#FFFFFF" />
+                      )}
+                      <Text className="text-sm font-semibold text-white">
+                        Set this device up
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
                 <Text className="text-xs text-gray-500 dark:text-gray-400 mt-3">
-                  Only devices set up there ever lock. A personal laptop or
+                  Only devices set up here ever lock. A personal laptop or
                   phone is left alone.
                 </Text>
               </SectionCard>
@@ -549,8 +699,9 @@ const StaffPins = () => {
                     No shared terminals have been set up yet.
                   </Text>
                 ) : (
-                  terminals.map((terminal) => (
+                  sortedTerminals.map((terminal) => (
                     <TerminalRow
+                      isThisDevice={terminal.device_id === getDeviceId()}
                       // Remount after a reload so the box shows the saved value.
                       key={`${terminal.id}-${terminal.idle_seconds ?? "d"}-${terminal.idle_disabled}`}
                       terminal={terminal}

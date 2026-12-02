@@ -4,9 +4,12 @@ import { describe, it } from "node:test";
 import {
   activeTerminals,
   canManageStaffPins,
+  cleanTerminalLabel,
+  hasBeenIdle,
   matchesStaffSearch,
   parseIdleSeconds,
   staffRoleLabel,
+  terminalIdleSeconds,
   validateStaffPin,
 } from "./staffPins.ts";
 
@@ -81,5 +84,34 @@ describe("matchesStaffSearch", () => {
     assert.equal(matchesStaffSearch(dana, "BESTING"), true);
     assert.equal(matchesStaffSearch(dana, "  "), true);
     assert.equal(matchesStaffSearch(dana, "zap-zone"), false);
+  });
+});
+
+describe("terminalIdleSeconds", () => {
+  it("is null when automatic logout is off or unset", () => {
+    assert.equal(terminalIdleSeconds({ idle_seconds: 60, idle_disabled: true }), null);
+    assert.equal(terminalIdleSeconds({ idle_seconds: null }), null);
+    assert.equal(terminalIdleSeconds(null), null);
+  });
+  it("uses the server's seconds", () => {
+    assert.equal(terminalIdleSeconds({ idle_seconds: 90, idle_disabled: false }), 90);
+  });
+});
+
+describe("hasBeenIdle", () => {
+  it("fires once the window has passed", () => {
+    assert.equal(hasBeenIdle(0, 59_999, 60), false);
+    assert.equal(hasBeenIdle(0, 60_000, 60), true);
+  });
+  it("never fires with automatic logout off", () => {
+    assert.equal(hasBeenIdle(0, 10_000_000, null), false);
+  });
+});
+
+describe("cleanTerminalLabel", () => {
+  it("trims and rejects blank or over-long names", () => {
+    assert.equal(cleanTerminalLabel("  Front desk "), "Front desk");
+    assert.equal(cleanTerminalLabel("   "), null);
+    assert.equal(cleanTerminalLabel("x".repeat(121)), null);
   });
 });

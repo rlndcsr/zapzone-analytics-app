@@ -30,6 +30,11 @@ import {
 import { applyMontserratDefault, montserratFonts } from "../lib/fonts";
 import { restoreActiveLocation } from "../lib/location/activeLocationStore";
 import { restoreSession } from "../lib/session";
+import {
+  markTerminalActivity,
+  restoreStaffTerminal,
+} from "../lib/staffTerminal/terminalStore";
+import { TerminalLockHost } from "../components/staffTerminal/TerminalLockHost";
 import { applyStoredTheme } from "../lib/theme";
 import { validateStoredSession } from "../services/auth";
 
@@ -70,6 +75,7 @@ export default function RootLayout() {
       ),
       applyStoredTheme(),
       restoreActiveLocation(),
+      restoreStaffTerminal(),
     ]).finally(() => {
       authDebug("RootLayout hydration COMPLETE → mounting <Stack>");
       setSessionRestored(true);
@@ -81,7 +87,8 @@ export default function RootLayout() {
   }
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    // Every touch resets a shared terminal's idle clock (no re-render).
+    <GestureHandlerRootView style={{ flex: 1 }} onTouchStart={markTerminalActivity}>
       {/* A render error anywhere below lands here: reported, and the person
           sees "This page stopped working" instead of a blank screen. */}
       <ErrorBoundary>
@@ -115,6 +122,9 @@ export default function RootLayout() {
         <ChangeReasonHost />
         {/* Asks staff to confirm a save inside an availability block — see lib/blockedPeriodPrompt.ts. */}
         <BlockedPeriodHost />
+        {/* On a device set up as a shared terminal, covers the app with a PIN
+          screen once it is left idle — see lib/staffTerminal. Last, so it sits on top. */}
+        <TerminalLockHost />
       </ErrorBoundary>
     </GestureHandlerRootView>
   );

@@ -33,6 +33,7 @@ import {
   touchSession,
 } from "./session";
 import { isStaleSessionReply } from "./staleSessionReply";
+import { isTerminalLocked } from "./staffTerminal/terminalStore";
 
 const API_BASE_URL = (() => {
   const url = process.env.EXPO_PUBLIC_API_URL;
@@ -178,6 +179,8 @@ type RequestOptions = {
    * 200 matching payment already exists). The resolved value is unchanged.
    */
   onSuccessStatus?: (status: number) => void;
+  /** Extra request headers (e.g. X-Staff-Terminal for the shared-terminal calls). */
+  headers?: Record<string, string>;
   /**
    * Internal: set automatically when `apiRequest` retries itself after a
    * change-reason prompt, so a second 422 for the same request can never
@@ -199,6 +202,7 @@ export async function apiRequest<T>(
     publicEndpoint = false,
     redactErrorReport = false,
     onSuccessStatus,
+    headers: extraHeaders,
     _reasonRetried = false,
     _acknowledgedBlockIds = [],
   }: RequestOptions = {},
@@ -208,10 +212,17 @@ export async function apiRequest<T>(
   if (token && isSessionInvalidated()) {
     return neverSettles<T>();
   }
+  // A locked shared terminal has already ended its token on the server; hold
+  // the screens underneath instead of letting their 401s sign the device out.
+  // The PIN unlock itself carries no bearer, so it is never held.
+  if (token && isTerminalLocked()) {
+    return neverSettles<T>();
+  }
 
   const headers: Record<string, string> = {
     Accept: "application/json",
     "Content-Type": "application/json",
+    ...extraHeaders,
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -338,6 +349,7 @@ export async function apiRequest<T>(
             publicEndpoint,
             redactErrorReport,
             onSuccessStatus,
+            headers: extraHeaders,
             _reasonRetried: true,
             _acknowledgedBlockIds,
           });
@@ -378,6 +390,7 @@ export async function apiRequest<T>(
         publicEndpoint,
         redactErrorReport,
         onSuccessStatus,
+        headers: extraHeaders,
         _reasonRetried,
         _acknowledgedBlockIds: acknowledged,
       });

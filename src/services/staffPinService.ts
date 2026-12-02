@@ -116,3 +116,113 @@ export async function revokeStaffTerminal(token: string, id: number): Promise<vo
     token,
   });
 }
+
+/* ---------------------------------------------- this device as a terminal -- */
+
+const TERMINAL_HEADER = "X-Staff-Terminal";
+
+/**
+ * POST /staff-terminals — sets this device up as a shared terminal. The server
+ * refuses a PIN session: it needs a full email-and-password sign-in.
+ */
+export async function enrollStaffTerminal(
+  token: string,
+  params: { deviceId: string; label: string; locationId: number },
+): Promise<{ terminal: StaffTerminal; token: string }> {
+  const res = await apiRequest<{
+    data?: { terminal: StaffTerminal; token: string } | null;
+  }>("/api/staff-terminals", {
+    method: "POST",
+    token,
+    body: {
+      device_id: params.deviceId,
+      label: params.label,
+      location_id: params.locationId,
+      idle_seconds: null,
+      idle_disabled: false,
+    },
+  });
+  if (!res?.data?.token || !res.data.terminal) {
+    throw new Error("The device could not be set up. Please try again.");
+  }
+  return res.data;
+}
+
+export type TerminalContext = {
+  registered: boolean;
+  label?: string;
+  location_id?: number;
+  location_name?: string | null;
+  ceiling_role?: string;
+  idle_seconds?: number | null;
+  idle_disabled?: boolean;
+  elevated_idle_seconds?: number;
+  pin_length?: number;
+};
+
+/**
+ * GET /staff-pin/terminal-context — whether the server still knows this
+ * terminal, and how long it may sit idle. The bearer is optional; with one,
+ * the answer uses the signed-in person's (manager/admin) idle time.
+ */
+export async function fetchTerminalContext(
+  terminalToken: string,
+  bearer?: string | null,
+): Promise<TerminalContext> {
+  const res = await apiRequest<{ data?: TerminalContext | null }>(
+    "/api/staff-pin/terminal-context",
+    {
+      token: bearer ?? undefined,
+      publicEndpoint: true,
+      headers: { [TERMINAL_HEADER]: terminalToken },
+    },
+  );
+  if (typeof res?.data?.registered !== "boolean") {
+    throw new Error("The terminal check did not get a usable answer.");
+  }
+  return res.data;
+}
+
+export type PinSession = {
+  user: Record<string, unknown>;
+  role: string;
+  token: string;
+  data: {
+    effective_role: string;
+    account_role: string;
+    elevated: boolean;
+    expires_at: string;
+    idle_seconds: number | null;
+    idle_disabled: boolean;
+    terminal_label: string;
+    location_id: number;
+  };
+};
+
+/** POST /staff-pin/unlock — a PIN at this terminal becomes a session for its owner. */
+export async function unlockWithStaffPin(
+  terminalToken: string,
+  pin: string,
+): Promise<PinSession> {
+  return apiRequest<PinSession>("/api/staff-pin/unlock", {
+    method: "POST",
+    publicEndpoint: true,
+    headers: { [TERMINAL_HEADER]: terminalToken },
+    body: { pin },
+  });
+}
+
+/** POST /staff-pin/lock — ends the signed-in person's token as the PIN screen goes up. */
+export async function lockStaffTerminal(
+  token: string,
+  terminalToken: string,
+  reason = "idle",
+): Promise<void> {
+  await apiRequest("/api/staff-pin/lock", {
+    method: "POST",
+    token,
+    publicEndpoint: true,
+    headers: { [TERMINAL_HEADER]: terminalToken },
+    body: { reason },
+  });
+}

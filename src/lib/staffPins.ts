@@ -78,3 +78,35 @@ export function matchesStaffSearch(
     entry.email.toLowerCase().includes(q)
   );
 }
+
+/* ----------------------------------------- this device as a shared terminal -- */
+
+/** The web's default name for a new terminal. */
+export const DEFAULT_TERMINAL_LABEL = "Front desk";
+
+/**
+ * How long the terminal may sit idle before the PIN screen, from the server's
+ * terminal check or PIN session: null when automatic logout is off.
+ */
+export function terminalIdleSeconds(
+  source: { idle_seconds?: number | null; idle_disabled?: boolean } | null | undefined,
+): number | null {
+  if (!source || source.idle_disabled) return null;
+  const seconds = Number(source.idle_seconds);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/** True once `seconds` have passed since the last touch (never when logout is off). */
+export function hasBeenIdle(
+  lastActivityAt: number,
+  now: number,
+  seconds: number | null,
+): boolean {
+  return seconds != null && now - lastActivityAt >= seconds * 1000;
+}
+
+/** The terminal's name as typed, or null when it is blank or too long for the server (120). */
+export function cleanTerminalLabel(input: string): string | null {
+  const label = input.trim();
+  return label.length > 0 && label.length <= 120 ? label : null;
+}
