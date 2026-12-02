@@ -887,7 +887,7 @@ const EventPurchases = () => {
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header — back, title, and the primary New action. */}
+      {/* Header — back and title. */}
       <View className="bg-white dark:bg-neutral-900 pt-12 pb-3 px-4 w-full z-10 border-b border-gray-100 dark:border-neutral-800">
         <View className="flex-row items-center gap-3">
           <Pressable
@@ -904,15 +904,6 @@ const EventPurchases = () => {
           >
             Event Purchases
           </Text>
-          <Pressable
-            onPress={() => router.push("/events/create-purchase")}
-            className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
-            accessibilityRole="button"
-            accessibilityLabel="New purchase"
-          >
-            <Feather name="plus" size={16} color="#FFFFFF" />
-            <Text className="text-sm font-semibold text-white">New</Text>
-          </Pressable>
         </View>
       </View>
 
@@ -936,6 +927,17 @@ const EventPurchases = () => {
           <View className="mb-4">
             <LocationWorkspaceSelector />
           </View>
+
+          {/* Primary action — create a new event purchase. */}
+          <Pressable
+            onPress={() => router.push("/events/create-purchase")}
+            className="flex-row items-center justify-center gap-1.5 h-11 mb-4 rounded-xl bg-[#0644C7] active:opacity-90"
+            accessibilityRole="button"
+            accessibilityLabel="New purchase"
+          >
+            <Feather name="plus" size={16} color="#FFFFFF" />
+            <Text className="text-sm font-semibold text-white">New Purchase</Text>
+          </Pressable>
 
           {/* Error state */}
           {!listLoading && listError && (
