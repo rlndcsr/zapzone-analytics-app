@@ -2,6 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import { memo, useMemo, type ComponentProps } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 
+import { bookingFeeLine } from "../../lib/payments/bookingFee";
 import type { PaymentRow } from "../../services/paymentsService";
 import {
   isRefundRecord,
@@ -281,12 +282,19 @@ function buildColumns(
       label: "Amount",
       width: 110,
       render: (p) => (
-        <Text
-          numberOfLines={1}
-          className="text-sm font-bold text-gray-900 dark:text-white"
-        >
-          {money(p.amount)}
-        </Text>
+        <View>
+          <Text
+            numberOfLines={1}
+            className="text-sm font-bold text-gray-900 dark:text-white"
+          >
+            {money(p.amount)}
+          </Text>
+          {!!bookingFeeLine(p.bookingFee, p.status) && (
+            <Text numberOfLines={2} className="text-[11px] text-gray-500 dark:text-gray-400">
+              {bookingFeeLine(p.bookingFee, p.status)}
+            </Text>
+          )}
+        </View>
       ),
     },
     method: {

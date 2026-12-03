@@ -992,9 +992,17 @@ export default function OrderDetailsScreen() {
                         key={p.id}
                         className="flex-row flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-gray-50 p-3 dark:bg-neutral-800/40"
                       >
-                        <Text className="text-sm font-semibold text-gray-900 dark:text-white">
-                          {money(p.amount)}
-                        </Text>
+                        <View>
+                          <Text className="text-sm font-semibold text-gray-900 dark:text-white">
+                            {money(p.amount)}
+                          </Text>
+                          {p.bookingFee > 0 && (
+                            <Text className="text-xs text-gray-500 dark:text-gray-400">
+                              + {money(p.bookingFee)} booking fee
+                              {p.status === "refunded" || p.status === "voided" ? " returned" : ""}
+                            </Text>
+                          )}
+                        </View>
                         <Text className="text-sm text-gray-600 dark:text-gray-300">
                           {p.methodLabel}
                         </Text>

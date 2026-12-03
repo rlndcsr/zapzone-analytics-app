@@ -20,6 +20,7 @@
  * (a 401 never reaches the caller — the shared client signs out), or invents an
  * amount: only a valid amount the server sent is ever shown.
  */
+import { withBookingFee } from "./bookingFee.ts";
 import { money } from "./paymentDisplay.ts";
 
 export type RefundAttempt =
@@ -27,9 +28,14 @@ export type RefundAttempt =
   | { kind: "error"; status: number; body: unknown }
   | { kind: "no_answer" };
 
+/**
+ * `bookingFee` (Backend 84e1e19) is present only when the server reported a booking fee that went
+ * back with the refund or void (`booking_fee_refunded` / `booking_fee_voided`); `amount` stays the
+ * amount before the fee, as the server sends it.
+ */
 export type RefundOutcome =
-  | { kind: "refunded"; row: "S3"; amount: number | null; refundPaymentId: number | null }
-  | { kind: "voided"; row: "S1" | "S2"; amount: number | null; cancelled: boolean }
+  | { kind: "refunded"; row: "S3"; amount: number | null; refundPaymentId: number | null; bookingFee?: number }
+  | { kind: "voided"; row: "S1" | "S2"; amount: number | null; cancelled: boolean; bookingFee?: number }
   | { kind: "failed"; row: "F1" | "F2" | "F3" | "F4" | "F5"; message: string }
   | { kind: "unknown"; row: "U1" | "U2" | "U3" | "U4" | "U5" | "U6" };
 
@@ -87,21 +93,25 @@ function classifySuccess(body: unknown): RefundOutcome {
   if (!("was_void_fallback" in body)) {
     const refundPayment = isObject(body.data) ? body.data.refund_payment : undefined;
     const id = isObject(refundPayment) ? refundPayment.id : undefined;
+    const fee = parseAmount(body.booking_fee_refunded);
     return {
       kind: "refunded",
       row: "S3",
       amount: parseAmount(body.refund_amount),
       refundPaymentId: typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null,
+      ...(fee != null ? { bookingFee: fee } : {}),
     };
   }
 
   if (body.was_void_fallback !== true) return unknown("U6");
   const cancelled = body.payable_cancelled === true;
+  const fee = parseAmount(body.booking_fee_voided);
   return {
     kind: "voided",
     row: cancelled ? "S1" : "S2",
     amount: parseAmount(body.void_amount),
     cancelled,
+    ...(fee != null ? { bookingFee: fee } : {}),
   };
 }
 
@@ -160,18 +170,27 @@ export function refundOutcomeNotice(
   switch (outcome.kind) {
     case "refunded": {
       const record = outcome.refundPaymentId != null ? ` Refund Payment #${outcome.refundPaymentId}` : "";
+      const fee = outcome.bookingFee ?? 0;
+      // Web RefundModal: the card total, naming the booking fee that went back with it.
       const lead =
         outcome.amount != null
-          ? `Refund of ${money(outcome.amount)} processed successfully.`
+          ? fee > 0
+            ? `Refund of ${money(withBookingFee(outcome.amount, fee))} (including a ${money(fee)} booking fee) processed successfully.`
+            : `Refund of ${money(outcome.amount)} processed successfully.`
           : "Payment refunded successfully.";
       return { title: "Refund processed", message: lead + record };
     }
     case "voided": {
       if (outcome.amount != null) {
         const cancelled = outcome.cancelled ? ` and the ${entity} was cancelled` : "";
+        const fee = outcome.bookingFee ?? 0;
+        const total =
+          fee > 0
+            ? `${money(withBookingFee(outcome.amount, fee))} (including the ${money(fee)} booking fee)`
+            : money(outcome.amount);
         return {
           title: "Payment voided",
-          message: `This payment had not settled yet, so it was voided instead of refunded. The full ${money(outcome.amount)} goes back to the card${cancelled}.`,
+          message: `This payment had not settled yet, so it was voided instead of refunded. The full ${total} goes back to the card${cancelled}.`,
         };
       }
       return {

@@ -56,6 +56,7 @@ import {
   refundConfirmMessage,
   runRefundFlow,
 } from "../../lib/payments/refundFlow";
+import { bookingFeeLine, withBookingFee } from "../../lib/payments/bookingFee";
 import { refundOutcomeNotice } from "../../lib/payments/refundOutcome";
 import { csvSafeCell, quoteCsvCell } from "../../lib/payments/receiptNumber";
 import { consumePaymentsStale } from "../../lib/paymentsStale";
@@ -200,9 +201,16 @@ function PaymentCard({ p, deleted }: { p: PaymentRow; deleted?: boolean }) {
             </Text>
           )}
         </View>
-        <Text className="text-lg font-bold text-gray-900 dark:text-white">
-          {money(p.amount)}
-        </Text>
+        <View className="items-end">
+          <Text className="text-lg font-bold text-gray-900 dark:text-white">
+            {money(p.amount)}
+          </Text>
+          {!!bookingFeeLine(p.bookingFee, p.status) && (
+            <Text className="text-[11px] text-gray-500 dark:text-gray-400">
+              {bookingFeeLine(p.bookingFee, p.status)}
+            </Text>
+          )}
+        </View>
       </View>
 
       <View className="mt-3 pt-3 border-t border-gray-100 dark:border-neutral-800 gap-1.5">
@@ -379,7 +387,9 @@ const Payments = () => {
 
   // Stat cards — counts + revenue over the full fetched set.
   const stats = useMemo(() => {
-    const sum = (rows: PaymentRow[]) => rows.reduce((acc, p) => acc + p.amount, 0);
+    // Web 78beb5d: the figures count what moved on the card, booking fee included.
+    const sum = (rows: PaymentRow[]) =>
+      rows.reduce((acc, p) => withBookingFee(acc, withBookingFee(p.amount, p.bookingFee)), 0);
     const completed = payments.filter((p) => p.status === "completed");
     const pending = payments.filter((p) => p.status === "pending");
     const returned = payments.filter((p) => p.status === "refunded" || p.status === "voided");
@@ -595,6 +605,7 @@ const Payments = () => {
         "Customer",
         "Email",
         "Amount",
+        "Booking Fee",
         "Method",
         "Card",
         "Status",
@@ -620,6 +631,7 @@ const Payments = () => {
           row.customerName,
           row.customerEmail,
           row.amount.toFixed(2),
+          row.bookingFee.toFixed(2),
           row.methodLabel,
           row.cardLabel ?? "",
           row.statusLabel,
@@ -732,7 +744,7 @@ const Payments = () => {
    */
   const confirmRefund = useCallback(
     (p: PaymentRow) => {
-      const base = `Refund ${money(p.amount)} to the original card via Authorize.Net? This cannot be undone.`;
+      const base = refundConfirmBase(p);
       const showWarning = hasRetryWarning(retryWarnings, getCurrentUser()?.id ?? null, p.id);
       Alert.alert("Refund", refundConfirmMessage(base, showWarning), [
         { text: "Cancel", style: "cancel" },
@@ -1169,7 +1181,7 @@ const Payments = () => {
         onVoid={(p) =>
           confirmAction(
             "Void",
-            "Cancel this transaction before it settles? No money moves — the charge is simply removed.",
+            voidConfirmMessage(p),
             "Void",
             () => voidPayment(getToken() ?? "", p.id),
           )
@@ -1467,6 +1479,29 @@ function DetailRow({
   );
 }
 
+const isReturned = (p: PaymentRow) => p.status === "refunded" || p.status === "voided";
+
+/**
+ * The refund confirmation's first sentence. Mobile always refunds in full, so with a booking fee
+ * the whole fee goes back with it (Backend 84e1e19 `BookingFee::refundShareCents`), and the card
+ * gets the amount plus the fee — the web RefundModal's "Total back to the card".
+ */
+function refundConfirmBase(p: PaymentRow): string {
+  if (!(p.bookingFee > 0)) {
+    return `Refund ${money(p.amount)} to the original card via Authorize.Net? This cannot be undone.`;
+  }
+  const total = money(withBookingFee(p.amount, p.bookingFee));
+  return `Refund ${total} (${money(p.amount)} + ${money(p.bookingFee)} booking fee) to the original card via Authorize.Net? The booking fee goes back with the refund. This cannot be undone.`;
+}
+
+/** Void confirmation: a void returns the whole charge, booking fee included (web VoidDialog). */
+function voidConfirmMessage(p: PaymentRow): string {
+  const base = "Cancel this transaction before it settles? No money moves — the charge is simply removed.";
+  if (!(p.bookingFee > 0)) return base;
+  const total = money(withBookingFee(p.amount, p.bookingFee));
+  return `${base} The whole ${total} (${money(p.amount)} + ${money(p.bookingFee)} booking fee) is released.`;
+}
+
 function PaymentDetailSheet({
   payment,
   visible,
@@ -1496,6 +1531,20 @@ function PaymentDetailSheet({
               )}
             </View>
 
+            {payment.bookingFee > 0 && (
+              <>
+                <DetailRow
+                  icon="percent"
+                  label={isReturned(payment) ? "Booking fee returned" : "Booking fee"}
+                  value={money(payment.bookingFee)}
+                />
+                <DetailRow
+                  icon="credit-card"
+                  label={isReturned(payment) ? "Returned to card" : "Charged to card"}
+                  value={money(withBookingFee(payment.amount, payment.bookingFee))}
+                />
+              </>
+            )}
             <DetailRow icon="hash" label="Transaction" value={payment.reference} />
             {!!payment.receiptNumber && (
               <DetailRow icon="file" label="Receipt Number" value={payment.receiptNumber} />

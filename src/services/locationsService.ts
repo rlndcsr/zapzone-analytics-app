@@ -128,6 +128,11 @@ export type UpdateLocationPayload = {
   zip_code: string;
   phone: string;
   email: string;
+  /**
+   * Booking fee percentage (Backend 84e1e19, `numeric|min:0|max:10|decimal:0,2`). Sent only when
+   * it changed, and only by a company admin — the Backend refuses it (403) from anyone else.
+   */
+  booking_fee_percent?: number;
 };
 
 /**
@@ -145,4 +150,25 @@ export async function updateLocation(
     token,
     body: payload,
   });
+}
+
+/**
+ * GET /api/booking-fee?location_id= — the location's booking fee percentage (Backend 84e1e19).
+ * The mobile locations list doesn't carry it, so the Edit Location sheet reads it here. The
+ * endpoint is public and answers every caller with the stored `percent`; its `applies` flag is
+ * false for staff (staff never pay the fee) and is not used here. Returns null when the answer is
+ * unreadable, so a save never sends a value it could not compare.
+ */
+export async function fetchBookingFeePercent(
+  token: string,
+  locationId: number,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const res = await apiRequest<{ data?: { percent?: number | string | null } }>(
+    `/api/booking-fee?location_id=${encodeURIComponent(String(locationId))}`,
+    { token, signal },
+  );
+  const raw = res?.data?.percent;
+  const percent = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isFinite(percent) && percent >= 0 ? percent : null;
 }

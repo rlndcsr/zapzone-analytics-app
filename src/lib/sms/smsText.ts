@@ -22,9 +22,43 @@ export function withListFields(n: SmsNotification): SmsNotification {
     ...n,
     effective_body: n.body !== null ? n.body : (n.default_body ?? ""),
     is_body_customized:
-      !!n.is_default && n.body !== null && n.body !== n.default_body,
+      canRestoreDefault(n) && n.body !== null && n.body !== n.default_body,
   };
 }
+
+/**
+ * Whether the row has shipped wording to restore (Backend 84e1e19 `isBodyCustomized` /
+ * `resetDefault`): a default, or a location version that kept its template's key and wording.
+ */
+export const canRestoreDefault = (n: SmsNotification): boolean =>
+  !!n.is_default || (n.default_key != null && n.default_body != null);
+
+/** A location's own version of a waiver text (it has a location). */
+export const isLocationVersion = (n: SmsNotification): boolean =>
+  n.location_id !== null && n.location_id !== undefined;
+
+/**
+ * A company-wide waiver text that can have per-location versions (the Backend's
+ * `createLocationVersion` rule: waiver segment, a template key, no location of its own).
+ */
+export const supportsLocationVersions = (n: SmsNotification): boolean =>
+  n.entity_type === "waiver" && !!n.default_key && !isLocationVersion(n);
+
+/** The location versions of a company-wide waiver text, and the locations still without one. */
+export function locationVersionsOf(
+  n: SmsNotification,
+  items: SmsNotification[],
+  locations: { id: number; name: string }[],
+): { versions: SmsNotification[]; free: { id: number; name: string }[] } {
+  if (!supportsLocationVersions(n)) return { versions: [], free: [] };
+  const versions = items.filter((item) => item.default_key === n.default_key && isLocationVersion(item));
+  const free = locations.filter((loc) => !versions.some((v) => v.location_id === loc.id));
+  return { versions, free };
+}
+
+/** A location version's name, as the web badge reads it. */
+export const locationVersionName = (n: SmsNotification): string =>
+  n.location?.name ?? (n.location_id != null ? `Location ${n.location_id}` : "Location");
 
 /** Characters as the server counts them (code points, not UTF-16 units). */
 export const smsCharCount = (message: string): number => [...message].length;
@@ -57,7 +91,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   attraction: "Attractions",
   event: "Events",
   all: "All Segments",
-  waiver: "Waiver",
+  waiver: "Waivers",
 };
 
 export const smsSegmentLabel = (segment: string): string =>
@@ -84,3 +118,7 @@ export const SMS_MERGE_FIELDS = [
   "{{attraction_name}}", "{{purchase_reference}}", "{{purchase_date}}", "{{purchase_quantity}}",
   "{{event_name}}", "{{event_reference}}", "{{event_date}}", "{{event_time}}", "{{payment_amount}}", "{{payment_reference}}",
 ] as const;
+
+/** The editor's merge fields: waiver texts lead with {{waiver_link}} (web 78beb5d). */
+export const smsMergeFieldsFor = (n: SmsNotification | null): readonly string[] =>
+  n?.entity_type === "waiver" ? ["{{waiver_link}}", ...SMS_MERGE_FIELDS] : SMS_MERGE_FIELDS;

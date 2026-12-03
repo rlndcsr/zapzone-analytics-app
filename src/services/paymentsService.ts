@@ -1,5 +1,6 @@
 import { ApiError, apiRequest, apiUrl } from "../lib/api";
 import { fetchAllPages, uniqueById } from "../lib/fetchAllPages";
+import { parseBookingFee } from "../lib/payments/bookingFee";
 import { formatCardLabel } from "../lib/payments/cardLabel";
 import { getPaymentErrorMessage } from "../lib/payments/cardUtils";
 import {
@@ -53,6 +54,11 @@ export type PaymentRow = {
   customerName: string;
   customerEmail: string;
   amount: number;
+  /**
+   * Booking fee on top of `amount` (Backend 84e1e19 `payments.booking_fee`): charged on a
+   * booking-site card payment, returned on its refund / void rows. 0 when none.
+   */
+  bookingFee: number;
   /** Raw backend `method` ("authorize.net" / "cash" / …) — drives eligibility. */
   method: string;
   methodLabel: string;
@@ -102,6 +108,8 @@ type RawPayment = {
   payable_id?: number | null;
   payable_type?: string | null;
   amount?: number | string | null;
+  /** Booking fee (Backend 84e1e19); absent on older servers. */
+  booking_fee?: number | string | null;
   method?: string | null;
   status?: string | null;
   notes?: string | null;
@@ -301,6 +309,7 @@ function mapPayment(raw: RawPayment): PaymentRow {
     customerName: name,
     customerEmail: email,
     amount: Number(raw.amount ?? 0),
+    bookingFee: parseBookingFee(raw.booking_fee),
     method: (raw.method ?? "").toLowerCase(),
     methodLabel: methodLabel(raw.method),
     cardLabel: formatCardLabel(raw.card_type, raw.card_last_four, raw.card_label),

@@ -311,3 +311,41 @@ describe("refund responses never trigger the shared client's automatic re-sends"
     }
   });
 });
+
+describe("booking fee in refund outcomes (Backend 84e1e19)", () => {
+  const notice = (o: RefundOutcome) => refundOutcomeNotice(o, { payableType: "booking" });
+
+  it("keeps the fee the server returned with a refund", () => {
+    const outcome = classifyRefundOutcome(
+      ok({ ...REFUNDED, refund_amount: "100.00", booking_fee_refunded: 3.5, card_refund_amount: 103.5 }),
+    );
+    assert.deepEqual(outcome, { kind: "refunded", row: "S3", amount: 100, refundPaymentId: 41, bookingFee: 3.5 });
+    assert.equal(
+      notice(outcome).message,
+      "Refund of $103.50 (including a $3.50 booking fee) processed successfully. Refund Payment #41",
+    );
+  });
+
+  it("keeps the fee a void fallback released", () => {
+    const outcome = classifyRefundOutcome(
+      ok({
+        success: true,
+        message: "voided",
+        was_void_fallback: true,
+        void_amount: "50.00",
+        booking_fee_voided: 1.75,
+        payable_cancelled: true,
+      }),
+    );
+    assert.deepEqual(outcome, { kind: "voided", row: "S1", amount: 50, cancelled: true, bookingFee: 1.75 });
+    assert.equal(
+      notice(outcome).message,
+      "This payment had not settled yet, so it was voided instead of refunded. The full $51.75 (including the $1.75 booking fee) goes back to the card and the booking was cancelled.",
+    );
+  });
+
+  it("adds nothing when there was no fee", () => {
+    const outcome = classifyRefundOutcome(ok({ ...REFUNDED, booking_fee_refunded: 0 }));
+    assert.equal("bookingFee" in outcome, false);
+  });
+});

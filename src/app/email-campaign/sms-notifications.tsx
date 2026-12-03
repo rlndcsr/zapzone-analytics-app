@@ -23,9 +23,13 @@ import {
 } from "../../components/ui/skeleton/SkeletonBlock";
 import { getToken } from "../../lib/session";
 import {
+  canRestoreDefault,
   groupSmsNotifications,
-  SMS_MERGE_FIELDS,
+  isLocationVersion,
+  locationVersionName,
+  locationVersionsOf,
   smsBodyOf,
+  smsMergeFieldsFor,
   smsCharCount,
   smsSegmentLabel,
   smsSegments,
@@ -33,8 +37,11 @@ import {
   withListFields,
 } from "../../lib/sms/smsText";
 import {
+  createSmsLocationVersion,
+  deleteSmsNotification,
   fetchSmsNotifications,
   fetchSmsOptions,
+  previewSms,
   resetSmsNotification,
   seedSmsDefaults,
   sendTestSms,
@@ -42,6 +49,7 @@ import {
   updateSmsNotification,
   type SmsNotification,
   type SmsOptions,
+  type SmsPreview,
 } from "../../services/smsNotificationService";
 
 // Mobile port of the web admin's SMS Notifications page
@@ -292,6 +300,19 @@ const SmsNotifications = () => {
         visible={editOpen}
         notification={editing}
         options={options}
+        items={items}
+        onOpen={(n) => setEditing(n)}
+        onVersionCreated={(version) => {
+          const row = withListFields(version);
+          setItems((prev) => [...prev, row]);
+          setEditing(row);
+          Alert.alert("Version added", `Version for ${locationVersionName(version)} added.`);
+        }}
+        onDeleted={(id) => {
+          setItems((prev) => prev.filter((x) => x.id !== id));
+          setEditOpen(false);
+          Alert.alert("Version deleted", "Location version deleted. That location uses the company wording again.");
+        }}
         onClose={() => setEditOpen(false)}
         onSaved={(updated) => {
           replaceItem(updated);
@@ -344,6 +365,14 @@ function SmsRow({
             <View className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30">
               <Text className="text-[10px] text-amber-700 dark:text-amber-300">
                 Customized
+              </Text>
+            </View>
+          )}
+          {isLocationVersion(n) && (
+            <View className="flex-row items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30">
+              <Feather name="map-pin" size={9} color={PRIMARY} />
+              <Text className="text-[10px] text-blue-700 dark:text-blue-300">
+                {locationVersionName(n)} version
               </Text>
             </View>
           )}
@@ -442,6 +471,10 @@ function SmsEditSheet({
   visible,
   notification,
   options,
+  items,
+  onOpen,
+  onVersionCreated,
+  onDeleted,
   onClose,
   onSaved,
   onReset,
@@ -449,6 +482,12 @@ function SmsEditSheet({
   visible: boolean;
   notification: SmsNotification | null;
   options: SmsOptions | null;
+  /** Every template, to find a waiver text's location versions. */
+  items: SmsNotification[];
+  /** Switch the sheet to another template (a location version, or back). */
+  onOpen: (n: SmsNotification) => void;
+  onVersionCreated: (version: SmsNotification) => void;
+  onDeleted: (id: number) => void;
   onClose: () => void;
   onSaved: (updated: SmsNotification) => void;
   onReset: (updated: SmsNotification) => void;
@@ -459,6 +498,11 @@ function SmsEditSheet({
   const [saving, setSaving] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const [testing, setTesting] = useState(false);
+  // Server preview of the draft (Backend 84e1e19): the text as sent with sample details, and the
+  // problems the server would refuse it for. Only a preview of the current draft counts.
+  const [preview, setPreview] = useState<{ body: string; result: SmsPreview } | null>(null);
+  const [versionLocation, setVersionLocation] = useState<number | null>(null);
+  const [versionBusy, setVersionBusy] = useState(false);
 
   // Start from the template every time the sheet opens, so a cancelled edit
   // never comes back when the same template is reopened.
@@ -468,14 +512,87 @@ function SmsEditSheet({
     setRecipients(notification.recipient_types ?? []);
     setActive(notification.is_active);
     setTestPhone("");
+    setVersionLocation(null);
   }, [visible, notification]);
+
+  // Debounced like the web (350 ms); a newer draft or a closed sheet drops an older answer.
+  const triggerType = notification?.trigger_type ?? null;
+  useEffect(() => {
+    if (!visible || !triggerType) return;
+    const token = getToken();
+    if (!token) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      previewSms(token, triggerType, body, controller.signal)
+        .then((result) => {
+          if (!cancelled) setPreview({ body, result });
+        })
+        .catch(() => {
+          if (!cancelled) setPreview(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [visible, triggerType, body]);
+
+  const problems = preview && preview.body === body ? preview.result.problems : [];
+  const isVersion = !!notification && isLocationVersion(notification);
+  const { versions, free } = notification
+    ? locationVersionsOf(notification, items, options?.locations ?? [])
+    : { versions: [], free: [] };
+  const showVersions =
+    !!notification && !isVersion && notification.entity_type === "waiver" && !!notification.default_key;
+
+  const addVersion = async () => {
+    const token = getToken();
+    if (!notification || !token || versionLocation === null || versionBusy) return;
+    setVersionBusy(true);
+    try {
+      onVersionCreated(await createSmsLocationVersion(token, notification.id, versionLocation));
+    } catch (err) {
+      Alert.alert("Couldn't add the version", errorText(err, "Please try again."));
+    } finally {
+      setVersionBusy(false);
+    }
+  };
+
+  const removeVersion = () => {
+    const token = getToken();
+    if (!notification || !token || versionBusy) return;
+    Alert.alert(
+      "Delete this version?",
+      `${locationVersionName(notification)} will send the company wording again.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            setVersionBusy(true);
+            try {
+              await deleteSmsNotification(token, notification.id);
+              onDeleted(notification.id);
+            } catch (err) {
+              Alert.alert("Couldn't delete the version", errorText(err, "Please try again."));
+            } finally {
+              setVersionBusy(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const smsConfigured = !!options?.sms_configured;
   const recipientTypes = options?.recipient_types ?? {};
   const segs = smsSegments(body);
   const chars = smsCharCount(body);
   const isCustomized =
-    !!notification?.is_default && body !== (notification.default_body ?? "");
+    !!notification && canRestoreDefault(notification) && body !== (notification.default_body ?? "");
 
   const toggleRecipient = (key: string) =>
     setRecipients((prev) =>
@@ -485,6 +602,10 @@ function SmsEditSheet({
   const save = async () => {
     const token = getToken();
     if (!notification || !token || saving) return;
+    if (problems.length > 0) {
+      Alert.alert("Check the message", problems.join("\n\n"));
+      return;
+    }
     // The server refuses an empty recipient list (min:1) — say so up front.
     if (recipients.length === 0) {
       Alert.alert("Pick a recipient", "Choose at least one recipient.");
@@ -583,18 +704,143 @@ function SmsEditSheet({
             >
               <Feather name="rotate-ccw" size={11} color="#6B7280" />
               <Text className="text-[11px] text-gray-500 dark:text-gray-400">
-                Reset to default
+                Restore default
               </Text>
             </Pressable>
           )}
         </View>
+
+        {preview && preview.body === body && (
+          <View className="mt-4">
+            <Text className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
+              Preview with sample details
+            </Text>
+            <View className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 dark:border-neutral-700 dark:bg-neutral-800/40">
+              <Text className="text-sm text-gray-800 dark:text-gray-100">
+                {preview.result.message || "(empty)"}
+              </Text>
+            </View>
+            <Text className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              {preview.result.characters} chars · {preview.result.segments} segment
+              {preview.result.segments === 1 ? "" : "s"}
+              {preview.result.unicode ? " · special characters make each segment shorter" : ""}
+            </Text>
+          </View>
+        )}
+
+        {problems.length > 0 && (
+          <View
+            accessibilityRole="alert"
+            className="mt-3 gap-1 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 dark:border-red-900/50 dark:bg-red-900/20"
+          >
+            {problems.map((problem) => (
+              <Text key={problem} className="text-xs text-red-700 dark:text-red-300">
+                {problem}
+              </Text>
+            ))}
+          </View>
+        )}
+
+        {isVersion && notification && (
+          <View className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-3.5 py-2.5 dark:border-blue-900/50 dark:bg-blue-900/20">
+            <View className="flex-row items-center gap-1.5">
+              <Feather name="map-pin" size={12} color={PRIMARY} />
+              <Text className="flex-1 text-xs text-blue-800 dark:text-blue-300">
+                Used at {locationVersionName(notification)} instead of the company wording.
+              </Text>
+            </View>
+            <Pressable
+              onPress={removeVersion}
+              disabled={versionBusy}
+              accessibilityRole="button"
+              className={`flex-row items-center gap-1 mt-2 self-start ${versionBusy ? "opacity-50" : "active:opacity-70"}`}
+            >
+              <Feather name="trash-2" size={12} color="#DC2626" />
+              <Text className="text-xs font-semibold text-red-600 dark:text-red-400">Delete this version</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {showVersions && (
+          <View className="mt-4">
+            <Text className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
+              Location versions
+            </Text>
+            <Text className="text-[11px] text-gray-500 dark:text-gray-400 mb-2">
+              Every location sends the company wording above unless it has its own version here.
+            </Text>
+            {versions.length > 0 && (
+              <View className="flex-row flex-wrap gap-1.5 mb-2">
+                {versions.map((version) => (
+                  <Pressable
+                    key={version.id}
+                    onPress={() => onOpen(version)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit the ${locationVersionName(version)} version`}
+                    className="flex-row items-center gap-1 px-2 py-1 rounded-md border border-blue-200 dark:border-blue-900/50 active:opacity-70"
+                  >
+                    <Feather name="map-pin" size={11} color={PRIMARY} />
+                    <Text className="text-xs text-blue-700 dark:text-blue-300">
+                      {locationVersionName(version)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            {free.length > 0 && (
+              <View>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {free.map((loc) => {
+                    const on = versionLocation === loc.id;
+                    return (
+                      <Pressable
+                        key={loc.id}
+                        onPress={() => setVersionLocation(on ? null : loc.id)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: on }}
+                        className={`px-2.5 py-1.5 rounded-lg border ${
+                          on
+                            ? "border-blue-400 bg-blue-50 dark:bg-blue-900/30"
+                            : "border-gray-200 dark:border-neutral-700"
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs ${
+                            on ? "text-blue-700 dark:text-blue-300" : "text-gray-600 dark:text-gray-300"
+                          }`}
+                        >
+                          {loc.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Pressable
+                  onPress={addVersion}
+                  disabled={versionLocation === null || versionBusy}
+                  accessibilityRole="button"
+                  className={`mt-2 flex-row items-center justify-center gap-1.5 h-10 rounded-xl border border-gray-300 dark:border-neutral-700 ${
+                    versionLocation === null || versionBusy ? "opacity-50" : "active:opacity-70"
+                  }`}
+                >
+                  {versionBusy ? (
+                    <ActivityIndicator size="small" color={PRIMARY} />
+                  ) : (
+                    <Feather name="plus" size={14} color="#374151" />
+                  )}
+                  <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">Add version</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
 
         {/* Merge fields */}
         <Text className="text-xs font-semibold text-gray-700 dark:text-gray-300 mt-4 mb-1.5">
           Insert merge field
         </Text>
         <View className="flex-row flex-wrap gap-1.5">
-          {SMS_MERGE_FIELDS.map((f) => (
+          {smsMergeFieldsFor(notification).map((f) => (
             <Pressable
               key={f}
               onPress={() => setBody((b) => `${b}${f}`)}
@@ -704,6 +950,7 @@ function SmsEditSheet({
             variant="primary"
             block
             loading={saving}
+            disabled={problems.length > 0}
             onPress={save}
           />
         </View>

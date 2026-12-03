@@ -13,6 +13,12 @@ import {
   smsSegments,
   smsTriggerLabel,
   withListFields,
+  canRestoreDefault,
+  isLocationVersion,
+  locationVersionName,
+  locationVersionsOf,
+  smsMergeFieldsFor,
+  supportsLocationVersions,
 } from "./smsText.ts";
 
 const note = (over: Partial<SmsNotification>): SmsNotification => ({
@@ -109,8 +115,53 @@ describe("groupSmsNotifications", () => {
   });
   it("labels segments in the web's wording", () => {
     assert.equal(smsSegmentLabel("all"), "All Segments");
-    assert.equal(smsSegmentLabel("waiver"), "Waiver");
+    assert.equal(smsSegmentLabel("waiver"), "Waivers");
     assert.equal(smsSegmentLabel("package"), "Parties");
     assert.equal(smsSegmentLabel("custom"), "custom");
+  });
+});
+
+describe("waiver text location versions (Backend 84e1e19)", () => {
+  const company = note({ id: 10, default_key: "waiver_reminder", location_id: null, is_default: true });
+  const brighton = note({
+    id: 11,
+    default_key: "waiver_reminder",
+    location_id: 3,
+    location: { id: 3, name: "Brighton" },
+    is_default: false,
+    body: "Custom",
+    default_body: "Default",
+  });
+  const locations = [
+    { id: 3, name: "Brighton" },
+    { id: 4, name: "Novi" },
+  ];
+
+  it("lists a company text's versions and the locations without one", () => {
+    const { versions, free } = locationVersionsOf(company, [company, brighton], locations);
+    assert.deepEqual(versions.map((v) => v.id), [11]);
+    assert.deepEqual(free, [{ id: 4, name: "Novi" }]);
+  });
+
+  it("offers versions only for company-wide waiver texts with a template key", () => {
+    assert.equal(supportsLocationVersions(company), true);
+    assert.equal(supportsLocationVersions(brighton), false);
+    assert.equal(supportsLocationVersions(note({ default_key: null })), false);
+    assert.equal(supportsLocationVersions(note({ entity_type: "package", default_key: "x" })), false);
+    assert.deepEqual(locationVersionsOf(brighton, [company, brighton], locations), { versions: [], free: [] });
+  });
+
+  it("treats a location version as restorable and customized like a default", () => {
+    assert.equal(canRestoreDefault(brighton), true);
+    assert.equal(withListFields(brighton).is_body_customized, true);
+    assert.equal(canRestoreDefault(note({ is_default: false, default_key: null })), false);
+  });
+
+  it("names the version and adds {{waiver_link}} to waiver merge fields", () => {
+    assert.equal(locationVersionName(brighton), "Brighton");
+    assert.equal(locationVersionName(note({ location_id: 9, location: null })), "Location 9");
+    assert.equal(smsMergeFieldsFor(company)[0], "{{waiver_link}}");
+    assert.equal(smsMergeFieldsFor(note({ entity_type: "event" }))[0], "{{company_name}}");
+    assert.equal(isLocationVersion(brighton), true);
   });
 });

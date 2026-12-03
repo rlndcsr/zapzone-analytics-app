@@ -1,3 +1,13 @@
+import {
+  cardDetailQuery,
+  cleanHiddenCards,
+  collectedWithFees,
+  parseCardDetail,
+  parseCategoryCards,
+  type CardDetail,
+  type CardScope,
+  type CategoryCard,
+} from "../lib/analytics/accountingCards";
 import { accountingReportQuery } from "../lib/analytics/accountingScope";
 import {
   DEFAULT_RECEIPTS_GROUP_BY,
@@ -405,7 +415,17 @@ export type AccountingSummary = {
   fees: number;
   tax: number;
   totalBilled: number;
+  /** `grand_total`: collected before booking fees (the category tables' figure). */
   collected: number;
+  /**
+   * Collected including booking fees — the summary's Collected card (Backend 84e1e19
+   * `summary.collected`, else grand_total + booking_fee, web `collectedOf`).
+   */
+  collectedWithFees: number;
+  /** Booking fees charged on booking-site card payments, net of refunded fees. */
+  bookingFee: number;
+  /** First payments that did not pay the order in full, before the booking fee. */
+  deposits: number;
   authorizePayment: number;
   gatewayNet: number;
   /** Where the discounts came from; null when the backend omits the block. */
@@ -444,6 +464,8 @@ export type AccountingReport = {
   locationCount: number;
   summary: AccountingSummary;
   categories: AccountingCategory[];
+  /** "Collected by category" cards (Backend 84e1e19 `primary.category_cards`); empty on older servers. */
+  categoryCards: CategoryCard[];
   /**
    * Daily receipts by channel (WS3): payments and refunds by the day they POST. Null when the
    * server sent no readable block (an older server) — the section is hidden, not shown empty.
@@ -477,6 +499,9 @@ function mapSummary(s: RawCatSummary): AccountingSummary {
     tax: num(s.tax_amount),
     totalBilled: num(s.total_billed),
     collected: num(s.grand_total),
+    collectedWithFees: collectedWithFees(s),
+    bookingFee: num(s.booking_fee),
+    deposits: num(s.deposits),
     authorizePayment: num(s.collected_via_gateway),
     gatewayNet: num(s.collected_via_gateway_net),
   };
@@ -550,8 +575,57 @@ export async function fetchAccountingReport({
     locationCount: locationCount > 0 ? locationCount : 1,
     summary: mapSummary(summary),
     categories,
+    categoryCards: parseCategoryCards(primary.category_cards),
     receipts: mapDailyReceipts(primary.receipts),
   };
+}
+
+/**
+ * GET /api/accounting-analytics/card-detail (Backend 84e1e19, `staff`): the payments — one per
+ * unique payment ID — and the sales behind one summary or category card, for the report's own
+ * scope. Throws when the answer is not a readable detail.
+ */
+export async function fetchAccountingCardDetail(
+  token: string,
+  card: string,
+  scope: CardScope,
+  signal?: AbortSignal,
+): Promise<CardDetail> {
+  const res = await apiRequest<{ success?: boolean; data?: unknown }>(
+    `/api/accounting-analytics/card-detail?${cardDetailQuery(card, scope)}`,
+    { token, signal },
+  );
+  const detail = res?.success === false ? null : parseCardDetail(res?.data);
+  if (!detail) throw new Error("The details for this card could not be loaded.");
+  return detail;
+}
+
+/** GET /api/accounting-analytics/card-preferences — this user's hidden summary cards. */
+export async function fetchAccountingCardPreferences(token: string): Promise<string[]> {
+  const res = await apiRequest<{ success?: boolean; data?: { hidden?: unknown } }>(
+    "/api/accounting-analytics/card-preferences",
+    { token },
+  );
+  if (res?.success === false) throw new Error("Your card choices could not be loaded.");
+  return cleanHiddenCards(res?.data?.hidden);
+}
+
+/**
+ * PUT /api/accounting-analytics/card-preferences — save the hidden cards (per user, the same list
+ * the web uses). Resolves with the list the server kept.
+ */
+export async function saveAccountingCardPreferences(
+  token: string,
+  hidden: string[],
+): Promise<string[]> {
+  const res = await apiRequest<{ success?: boolean; message?: string; data?: { hidden?: unknown } }>(
+    "/api/accounting-analytics/card-preferences",
+    { method: "PUT", token, body: { hidden } },
+  );
+  if (res?.success === false) {
+    throw new Error(res.message || "Your card choices could not be saved. Please try again.");
+  }
+  return Array.isArray(res?.data?.hidden) ? cleanHiddenCards(res.data.hidden) : hidden;
 }
 
 /* ================================================================== */

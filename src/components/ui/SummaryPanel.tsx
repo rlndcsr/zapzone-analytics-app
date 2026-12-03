@@ -19,6 +19,14 @@ export type SummaryFigure = {
   delta?: { text: string; tone: SummaryDeltaTone };
   /** Optional explanation, opened from an info icon beside the title. */
   info?: string;
+  /** Stable identity when titles can repeat (defaults to the title). */
+  key?: string;
+  /** Makes the whole cell a button (e.g. open the figure's details). */
+  onPress?: () => void;
+  /** Spoken for a pressable cell; defaults to "<title>: <value>. Show details". */
+  accessibilityLabel?: string;
+  /** Value in red (a reduction, like Discounts). */
+  negative?: boolean;
 };
 
 const DELTA_STYLE: Record<
@@ -42,6 +50,9 @@ const SummaryCell = ({
   hint,
   delta,
   info,
+  onPress,
+  accessibilityLabel,
+  negative = false,
   divideLeft = false,
   divideTop = false,
 }: SummaryFigure & { divideLeft?: boolean; divideTop?: boolean }) => {
@@ -59,12 +70,21 @@ const SummaryCell = ({
   );
   const deltaStyle = delta ? DELTA_STYLE[delta.tone] : null;
 
+  const cellClass = `flex-1 p-4 ${
+    divideLeft ? "border-l border-gray-100 dark:border-neutral-800" : ""
+  } ${divideTop ? "border-t border-gray-100 dark:border-neutral-800" : ""}`;
+  const Cell = onPress ? Pressable : View;
+  const cellProps = onPress
+    ? {
+        onPress,
+        accessibilityRole: "button" as const,
+        accessibilityLabel: accessibilityLabel ?? `${title}: ${value}. Show details`,
+        className: `${cellClass} active:bg-gray-50 dark:active:bg-neutral-800`,
+      }
+    : { className: cellClass };
+
   return (
-    <View
-      className={`flex-1 p-4 ${
-        divideLeft ? "border-l border-gray-100 dark:border-neutral-800" : ""
-      } ${divideTop ? "border-t border-gray-100 dark:border-neutral-800" : ""}`}
-    >
+    <Cell {...cellProps}>
       {info ? (
         <Pressable
           onPress={() => Alert.alert(title, info)}
@@ -80,7 +100,9 @@ const SummaryCell = ({
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        className="text-2xl font-semibold text-gray-900 dark:text-white mt-1.5"
+        className={`text-2xl font-semibold mt-1.5 ${
+          negative ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-white"
+        }`}
       >
         {value}
       </Text>
@@ -102,7 +124,7 @@ const SummaryCell = ({
       >
         {hint}
       </Text>
-    </View>
+    </Cell>
   );
 };
 
@@ -119,7 +141,7 @@ export const SummaryPanel = ({ figures }: { figures: SummaryFigure[] }) => {
         <View key={r} className="flex-row">
           {row.map((figure, c) => (
             <SummaryCell
-              key={figure.title}
+              key={figure.key ?? figure.title}
               {...figure}
               divideTop={r > 0}
               divideLeft={c > 0}

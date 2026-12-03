@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -8,7 +8,10 @@ import {
   PanelEmpty,
   PeriodCaption,
 } from "../../components/analytics/CustomerAnalyticsBlocks";
+import { AccountingCardDetailSheet } from "../../components/analytics/AccountingCardDetailSheet";
+import { BottomSheet } from "../../components/ui/BottomSheet";
 import { DateRangeSheet, formatShortDate } from "../../components/ui/DateRangeSheet";
+import { CheckboxRow } from "../../components/ui/FormControls";
 import { ModuleHeader } from "../../components/ui/ModuleHeader";
 import { SheetSelect } from "../../components/ui/SheetSelect";
 import {
@@ -18,7 +21,14 @@ import {
   type SummaryFigure,
 } from "../../components/ui/SummaryPanel";
 import { AnalyticsSkeleton } from "../../components/ui/skeleton/AnalyticsSkeleton";
+import {
+  CATEGORY_CARDS_INFO,
+  buildAccountingCards,
+  type AccountingCardView,
+  type CardScope,
+} from "../../lib/analytics/accountingCards";
 import { ALL_LOCATIONS_SCOPE } from "../../lib/analytics/accountingScope";
+import { useAccountingCardPreferences } from "../../lib/hooks/useAccountingCardPreferences";
 import {
   DAILY_RECEIPTS_EMPTY,
   DAILY_RECEIPTS_HINT,
@@ -321,6 +331,65 @@ function DailyReceiptsPanel({ receipts }: { receipts: DailyReceipts }) {
   );
 }
 
+/** Manage Cards (web ManageCardsMenu): show or hide each card; only changes this user's view. */
+function ManageCardsSheet({
+  visible,
+  onClose,
+  groups,
+  hidden,
+  onToggle,
+  onShowAll,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  groups: { name: string; cards: AccountingCardView[] }[];
+  hidden: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  onShowAll: () => void;
+}) {
+  const shown = groups.filter((g) => g.cards.length > 0);
+  const all = shown.flatMap((g) => g.cards);
+  const hiddenCount = all.filter((c) => hidden.has(c.key)).length;
+  return (
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      title="Manage Cards"
+      subtitle={`Showing ${all.length - hiddenCount} of ${all.length} · only changes your view`}
+    >
+      <ScrollView className="px-5" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+        {shown.map((group) => (
+          <View key={group.name} className="mb-3">
+            {shown.length > 1 && (
+              <Text className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1">
+                {group.name}
+              </Text>
+            )}
+            {group.cards.map((card) => (
+              <CheckboxRow
+                key={card.key}
+                label={<Text className="text-sm text-gray-700 dark:text-gray-200">{card.title}</Text>}
+                checked={!hidden.has(card.key)}
+                onToggle={() => onToggle(card.key)}
+              />
+            ))}
+          </View>
+        ))}
+        <Pressable
+          onPress={onShowAll}
+          disabled={hiddenCount === 0}
+          accessibilityRole="button"
+          className={`mt-2 h-11 items-center justify-center rounded-xl border border-gray-300 dark:border-neutral-700 ${
+            hiddenCount === 0 ? "opacity-50" : "active:opacity-70"
+          }`}
+        >
+          <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">Show all</Text>
+        </Pressable>
+      </ScrollView>
+    </BottomSheet>
+  );
+}
+
 /** What a successful load was for, so the figures are labelled truthfully. */
 type Loaded = { key: string; dates: string; at: Date };
 
@@ -444,28 +513,95 @@ const AccountingAnalytics = () => {
     ? `${report.locationName}${report.locationCount > 1 ? ` · ${report.locationCount} locations` : ""}`
     : undefined;
 
-  const figures: SummaryFigure[] = useMemo(() => {
-    const s = report?.summary;
-    const money = (n: number | undefined) => formatMoney(n ?? 0);
-    return [
-      { icon: "hash", title: "Qty Sold", value: formatNumber(s?.qtySold ?? 0), hint: "" },
-      { icon: "dollar-sign", title: "Gross Sales", value: money(s?.grossSales), hint: "" },
-      { icon: "tag", title: "Discounts", value: `-${money(s?.discounts)}`, hint: "" },
-      // Web 47b70b1: Net Sales dropped; fees and tax are split by each fee support's charge type.
-      { icon: "percent", title: "Customer Fees", value: money(s?.fees), hint: "", info: "Billed non-tax charges." },
-      { icon: "briefcase", title: "Tax Charged", value: money(s?.tax), hint: "", info: "Billed tax." },
-      { icon: "file", title: "Total Billed", value: money(s?.totalBilled), hint: "", info: "The bill after discounts." },
+  // Requirements PDF 12-03 (web 78beb5d): Gross Sales and Customer Fees left the summary; Booking
+  // Fee, Deposits and per-category cards joined it. Every card opens its drill-down, and the
+  // hidden ones (Manage Cards) are kept per user on the server, shared with the web.
+  const cards = useMemo(() => {
+    if (!report) return { base: [], categories: [] };
+    const s = report.summary;
+    return buildAccountingCards(
       {
-        icon: "dollar-sign",
-        title: "Collected",
-        value: money(s?.collected),
-        hint: "",
-        info: "Paid so far on these bookings and orders, whenever the payment posted. Daily receipts by posting day are above.",
+        qtySold: s.qtySold,
+        discounts: s.discounts,
+        tax: s.tax,
+        totalBilled: s.totalBilled,
+        collected: s.collectedWithFees,
+        bookingFee: s.bookingFee,
+        deposits: s.deposits,
+        authorizePayment: s.authorizePayment,
+        gatewayNet: s.gatewayNet,
       },
-      { icon: "credit-card", title: "Authorize Payment", value: money(s?.authorizePayment), hint: "" },
-      { icon: "credit-card", title: "Gateway Net", value: money(s?.gatewayNet), hint: "" },
-    ];
+      report.categoryCards,
+    );
   }, [report]);
+
+  const [manageOpen, setManageOpen] = useState(false);
+  const [manageLoading, setManageLoading] = useState(false);
+  const showPrefsError = useCallback((message: string) => Alert.alert("Manage Cards", message), []);
+  const cardPrefs = useAccountingCardPreferences(showPrefsError);
+  const hiddenCards = useMemo(() => new Set(cardPrefs.hidden), [cardPrefs.hidden]);
+
+  // The open drill-down, kept through the sheet's exit animation; `detailOpen` drives it.
+  const [detailCard, setDetailCard] = useState<{ card: AccountingCardView; scope: CardScope } | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+
+  // The scope the figures on screen were loaded for, not a newer selection still loading.
+  const loadedScope = useMemo((): CardScope | null => {
+    if (!loaded) return null;
+    const [loc, s, e, vm, cat] = loaded.key.split("|");
+    return {
+      locationId: loc === ALL_LOCATIONS ? null : Number(loc),
+      startDate: s,
+      endDate: e,
+      viewMode: vm === "booked_for" ? "booked_for" : "booked_on",
+      categoryFilter: cat || undefined,
+    };
+  }, [loaded]);
+
+  const openCard = useCallback(
+    (card: AccountingCardView) => {
+      if (!loadedScope) return;
+      setDetailCard({ card, scope: loadedScope });
+      setDetailOpen(true);
+    },
+    [loadedScope],
+  );
+
+  const toFigure = useCallback(
+    (card: AccountingCardView): SummaryFigure => {
+      const value = !card.isCurrency
+        ? formatNumber(card.value)
+        : card.isNegative
+          ? `-${formatMoney(card.value)}`
+          : formatMoney(card.value);
+      return {
+        key: card.key,
+        icon: card.icon,
+        title: card.title,
+        value,
+        hint: card.note ?? "",
+        info: card.info,
+        negative: card.isNegative,
+        onPress: () => openCard(card),
+      };
+    },
+    [openCard],
+  );
+
+  const visibleBase = cards.base.filter((c) => !hiddenCards.has(c.key));
+  const visibleCategories = cards.categories.filter((c) => !hiddenCards.has(c.key));
+
+  const openManageCards = useCallback(async () => {
+    if (cardPrefs.loaded) {
+      setManageOpen(true);
+      return;
+    }
+    setManageLoading(true);
+    const ok = await cardPrefs.reload();
+    setManageLoading(false);
+    if (ok) setManageOpen(true);
+    else Alert.alert("Manage Cards", "Your card choices could not be loaded. Please try again.");
+  }, [cardPrefs]);
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
@@ -628,7 +764,67 @@ const AccountingAnalytics = () => {
                   receipts are not presented as a report with nothing in it. */}
               {report.receipts && <DailyReceiptsPanel receipts={report.receipts} />}
 
-              <SummaryPanel figures={figures} />
+              <View>
+                <View className="flex-row items-center justify-between gap-3 mb-2">
+                  <View className="flex-1">
+                    <Text className="text-base font-semibold text-gray-900 dark:text-white">Summary</Text>
+                    <Text className="text-xs text-gray-500 dark:text-gray-400">
+                      Tap a card to see the payments and sales behind it.
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => void openManageCards()}
+                    disabled={!cardPrefs.ready || manageLoading}
+                    accessibilityRole="button"
+                    accessibilityLabel="Manage Cards"
+                    className={`flex-row items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 ${
+                      !cardPrefs.ready || manageLoading ? "opacity-50" : "active:opacity-70"
+                    }`}
+                  >
+                    {manageLoading ? (
+                      <ActivityIndicator size="small" color={PRIMARY} />
+                    ) : (
+                      <Feather name="sliders" size={14} color="#6B7280" />
+                    )}
+                    <Text className="text-xs font-semibold text-gray-700 dark:text-gray-200">Manage Cards</Text>
+                  </Pressable>
+                </View>
+                {!cardPrefs.ready ? (
+                  <AnalyticsSkeleton tiles={8} panels={0} />
+                ) : visibleBase.length === 0 && visibleCategories.length === 0 ? (
+                  <View className="items-center rounded-2xl border border-gray-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+                    <Text className="text-sm text-gray-600 dark:text-gray-300">All summary cards are hidden.</Text>
+                    <Pressable
+                      onPress={cardPrefs.showAll}
+                      accessibilityRole="button"
+                      className="mt-3 px-4 py-2 rounded-xl border border-gray-300 dark:border-neutral-700 active:opacity-70"
+                    >
+                      <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">Show all cards</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View className="gap-4">
+                    {visibleBase.length > 0 && <SummaryPanel figures={visibleBase.map(toFigure)} />}
+                    {visibleCategories.length > 0 && (
+                      <View>
+                        <Pressable
+                          onPress={() => Alert.alert("Collected by category", CATEGORY_CARDS_INFO)}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Collected by category, what this means"
+                          className="flex-row items-center gap-1.5 mb-2"
+                        >
+                          <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                            Collected by category
+                          </Text>
+                          <Feather name="info" size={12} color="#9CA3AF" />
+                        </Pressable>
+                        <SummaryPanel figures={visibleCategories.map(toFigure)} />
+                      </View>
+                    )}
+                  </View>
+                )}
+              </View>
 
               {/* Where the Discounts figure came from — the web's "Discounts by
                   source" strip, from the report's discount_by_source. */}
@@ -677,6 +873,25 @@ const AccountingAnalytics = () => {
           )}
         </View>
       </ScrollView>
+
+      <ManageCardsSheet
+        visible={manageOpen}
+        onClose={() => setManageOpen(false)}
+        groups={[
+          { name: "Summary", cards: cards.base },
+          { name: "Categories", cards: cards.categories },
+        ]}
+        hidden={hiddenCards}
+        onToggle={cardPrefs.toggle}
+        onShowAll={cardPrefs.showAll}
+      />
+
+      <AccountingCardDetailSheet
+        card={detailOpen ? (detailCard?.card ?? null) : null}
+        scope={detailOpen ? (detailCard?.scope ?? null) : null}
+        scopeLabel={report?.locationName ?? ""}
+        onClose={() => setDetailOpen(false)}
+      />
 
       <DateRangeSheet
         visible={showDateSheet}
