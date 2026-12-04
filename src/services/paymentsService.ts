@@ -419,12 +419,16 @@ export type PaymentList = { rows: PaymentRow[]; total: number };
 async function fetchEveryPayment(
   token: string,
   path: string,
+  locationId?: number | null,
 ): Promise<PaymentList> {
   let total = 0;
+  // Web parity: the web sends the workspace location as `location_id`, so the
+  // backend returns only that location's rows (and the stat cards follow).
+  const scope = locationId != null ? `&location_id=${locationId}` : "";
   const rows = await fetchAllPages<RawPayment>(
     async (page) => {
       const res = await apiRequest<unknown>(
-        `${path}?sort_by=id&sort_order=desc&per_page=${PER_PAGE}&page=${page}`,
+        `${path}?sort_by=id&sort_order=desc&per_page=${PER_PAGE}&page=${page}${scope}`,
         { token },
       );
       const extracted = extractPayments(res);
@@ -437,9 +441,15 @@ async function fetchEveryPayment(
   return { rows: unique.map(mapPayment), total: Math.max(total, unique.length) };
 }
 
-/** GET /api/payments — the payment transactions the user can access. */
-export async function fetchPayments(token: string): Promise<PaymentList> {
-  return fetchEveryPayment(token, "/api/payments");
+/**
+ * GET /api/payments — the payment transactions the user can access, scoped to
+ * one location when `locationId` is given (null = every location).
+ */
+export async function fetchPayments(
+  token: string,
+  locationId?: number | null,
+): Promise<PaymentList> {
+  return fetchEveryPayment(token, "/api/payments", locationId);
 }
 
 /** GET /api/payments filtered to one payable (web `getPayments({payable_*})`). */
@@ -460,8 +470,11 @@ export async function fetchPaymentsForPayable(
 }
 
 /** GET /api/payments/trashed — soft-deleted payments (the "View Deleted" list). */
-export async function fetchTrashedPayments(token: string): Promise<PaymentList> {
-  const list = await fetchEveryPayment(token, "/api/payments/trashed");
+export async function fetchTrashedPayments(
+  token: string,
+  locationId?: number | null,
+): Promise<PaymentList> {
+  const list = await fetchEveryPayment(token, "/api/payments/trashed", locationId);
   // Paged in id order for stability; shown most recently deleted first, as before.
   const deletedAt = (p: PaymentRow) =>
     p.deletedAt ? new Date(p.deletedAt).getTime() || 0 : 0;

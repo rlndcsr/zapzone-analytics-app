@@ -36,6 +36,7 @@ import {
 import { fmtDateTime, money, statusPill } from "../../lib/payments/paymentDisplay";
 import { markPaymentsStale } from "../../lib/paymentsStale";
 import { getToken } from "../../lib/session";
+import { useActiveLocation } from "../../lib/location/activeLocationStore";
 import {
   fetchTrashedPayments,
   forceDeletePayment,
@@ -429,6 +430,10 @@ export default function DeletedPayments() {
 
   // Same request as the old sheet: every page of GET /api/payments/trashed.
   const requestIdRef = useRef(0);
+  // Web parity: View Deleted is scoped to the workspace location as well.
+  const activeLocation = useActiveLocation();
+  const activeLocationId = activeLocation.id === "all" ? null : activeLocation.id;
+
   const load = useCallback(async () => {
     const token = getToken();
     if (!token) return;
@@ -436,7 +441,7 @@ export default function DeletedPayments() {
     setLoading(true);
     setError(null);
     try {
-      const { rows: list, total: t } = await fetchTrashedPayments(token);
+      const { rows: list, total: t } = await fetchTrashedPayments(token, activeLocationId);
       if (requestId !== requestIdRef.current) return;
       setRows(list);
       setTotal(t);
@@ -447,7 +452,7 @@ export default function DeletedPayments() {
     } finally {
       if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, []);
+  }, [activeLocationId]);
 
   useEffect(() => {
     void load();

@@ -559,8 +559,16 @@ const PurchaseDetailsScreen = () => {
               icon="credit-card"
               label="Payment Method"
               value={prettyMethod(detail.paymentMethod)}
-              extra={[detail.cardLabel]}
             />
+            {/* Web PurchaseDetails: the card is its own field, with a prompt. */}
+            {!!detail.cardLabel && (
+              <InfoTile
+                icon="credit-card"
+                label="Card Used"
+                value={detail.cardLabel}
+                extra={["Ask the guest to confirm the last four digits."]}
+              />
+            )}
             {!!detail.transactionId && (
               <InfoTile
                 icon="file-text"

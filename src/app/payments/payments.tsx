@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -245,13 +245,13 @@ const Payments = () => {
   const insets = useSafeAreaInsets();
 
   const [payments, setPayments] = useState<PaymentRow[]>([]);
-  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Scope to the global workspace location (company_admin). Payments has no
-  // backend location param, so filtering stays client-side, keyed off the id.
+  // Scope to the global workspace location (company_admin). Like the web, the
+  // id goes to the backend as `location_id`, so the list and the stat cards
+  // cover that location only; changing it refetches.
   const activeLocation = useActiveLocation();
   const activeLocationId =
     activeLocation.id === "all" ? null : activeLocation.id;
@@ -321,7 +321,11 @@ const Payments = () => {
     [payments, selectedPaymentId],
   );
 
+  // Only the newest request may write state, so a slow reply for the previous
+  // location can't overwrite the one just selected.
+  const requestRef = useRef(0);
   const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
     const token = getToken();
     if (!token) {
       setError("Not authenticated");
@@ -329,20 +333,29 @@ const Payments = () => {
       return;
     }
     setError(null);
+    setLoading(true);
     try {
-      const list = await fetchPayments(token);
+      const list = await fetchPayments(token, activeLocationId);
+      if (requestId !== requestRef.current) return;
       setPayments(list.rows);
-      setTotal(list.total);
     } catch (err) {
+      if (requestId !== requestRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load payments");
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, []);
+  }, [activeLocationId]);
 
+  // Switching location drops the previous location's rows first, so the
+  // skeleton shows instead of stale figures while the new set loads.
+  const loadedLocationRef = useRef(activeLocationId);
   useEffect(() => {
+    if (loadedLocationRef.current !== activeLocationId) {
+      loadedLocationRef.current = activeLocationId;
+      setPayments([]);
+    }
     load();
-  }, [load]);
+  }, [load, activeLocationId]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -385,7 +398,8 @@ const Payments = () => {
     }, [load]),
   );
 
-  // Stat cards — counts + revenue over the full fetched set.
+  // Stat cards — counts + revenue over the fetched (location-scoped) set,
+  // exactly as the web's metrics: Total is the row count it sums.
   const stats = useMemo(() => {
     // Web 78beb5d: the figures count what moved on the card, booking fee included.
     const sum = (rows: PaymentRow[]) =>
@@ -394,7 +408,7 @@ const Payments = () => {
     const pending = payments.filter((p) => p.status === "pending");
     const returned = payments.filter((p) => p.status === "refunded" || p.status === "voided");
     return {
-      total,
+      total: payments.length,
       totalRevenue: sum(payments),
       completedCount: completed.length,
       collected: sum(completed),
@@ -403,7 +417,7 @@ const Payments = () => {
       returnedCount: returned.length,
       returned: sum(returned),
     };
-  }, [payments, total]);
+  }, [payments]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -775,6 +789,22 @@ const Payments = () => {
     [retryWarnings, refundGuard, load],
   );
 
+  /**
+   * "View Details" — web parity (Payments `navigateToPayable`): open the record
+   * the payment was for (Purchase Details, the booking, Event Purchase Details
+   * or the bulk order). A payment with nothing to open (e.g. a gift card) falls
+   * back to the payment's own detail sheet.
+   */
+  const viewDetails = useCallback(
+    (p: PaymentRow) => {
+      setActionsPayment(null);
+      const route = payableRoute(p.payableType, p.payableId);
+      if (route) router.push(route);
+      else setSelectedPaymentId(p.id);
+    },
+    [router],
+  );
+
   const tableActions = useMemo(
     () => ({
       onSignature: (p: PaymentRow) => setSignaturePayment(p),
@@ -1103,7 +1133,7 @@ const Payments = () => {
                 visible.map((p) => (
                   <Pressable
                     key={p.id}
-                    onPress={() => setSelectedPaymentId(p.id)}
+                    onPress={() => viewDetails(p)}
                     accessibilityRole="button"
                     accessibilityLabel={`View payment ${p.reference}`}
                     className="mb-3"
@@ -1186,16 +1216,7 @@ const Payments = () => {
             () => voidPayment(getToken() ?? "", p.id),
           )
         }
-        onOpenPayable={(p) => {
-          const route = payableRoute(p.payableType, p.payableId);
-          if (!route) return;
-          setActionsPayment(null);
-          router.push(route);
-        }}
-        onViewDetails={(p) => {
-          setActionsPayment(null);
-          setSelectedPaymentId(p.id);
-        }}
+        onViewDetails={viewDetails}
         onDelete={(p) =>
           confirmAction(
             "Delete",
@@ -1360,7 +1381,6 @@ function PaymentActionsSheet({
   onRefund,
   onManualRefund,
   onVoid,
-  onOpenPayable,
   onViewDetails,
   onDelete,
 }: {
@@ -1370,7 +1390,6 @@ function PaymentActionsSheet({
   onRefund: (p: PaymentRow) => void;
   onManualRefund: (p: PaymentRow) => void;
   onVoid: (p: PaymentRow) => void;
-  onOpenPayable: (p: PaymentRow) => void;
   onViewDetails: (p: PaymentRow) => void;
   onDelete: (p: PaymentRow) => void;
 }) {
@@ -1416,24 +1435,15 @@ function PaymentActionsSheet({
                   onPress={() => onManualRefund(payment)}
                 />
               )}
-              {payableRoute(payment.payableType, payment.payableId) && (
-                <ActionEntry
-                  icon="external-link"
-                  tint={PRIMARY}
-                  title={`Open ${payment.typeLabel}`}
-                  desc={
-                    payment.payableType === "ticket_order"
-                      ? "Part of a bulk order — take the payment on the order."
-                      : "Open the record this payment was made against."
-                  }
-                  onPress={() => onOpenPayable(payment)}
-                />
-              )}
               <ActionEntry
                 icon="file-text"
                 tint="#374151"
                 title="View Details"
-                desc="Open the full payment record."
+                desc={
+                  payableRoute(payment.payableType, payment.payableId)
+                    ? `Open the ${payment.typeLabel} this payment was made against.`
+                    : "Open the full payment record."
+                }
                 onPress={() => onViewDetails(payment)}
               />
               <View className="h-px bg-gray-100 dark:bg-neutral-800 my-1" />
