@@ -1,7 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useColorScheme } from "nativewind";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,19 +10,23 @@ import {
   ScrollView,
   Share,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AccountsTable } from "../../components/ui/AccountsTable";
+import {
+  ACCOUNT_COLUMN_META,
+  AccountsTable,
+  defaultAccountColumnKeys,
+} from "../../components/ui/AccountsTable";
+import { AttractionsBulkBar } from "../../components/ui/AttractionsBulkBar";
 import { BottomSheet } from "../../components/ui/BottomSheet";
+import { ColumnsSheet } from "../../components/ui/ColumnsSheet";
 import {
   DateRangeSheet,
   formatShortDate,
 } from "../../components/ui/DateRangeSheet";
 import { EmailSuggestions } from "../../components/ui/EmailSuggestions";
-import { FilterPill, PillSegment } from "../../components/ui/FilterPill";
 import {
   CheckboxRow,
   RadioRow,
@@ -31,11 +34,27 @@ import {
   type SelectOption,
   TextField,
 } from "../../components/ui/FormControls";
-import { KpiCard } from "../../components/ui/KpiCard";
 import { LocationWorkspaceSelector } from "../../components/ui/LocationWorkspaceSelector";
+import { ModuleHeader, SearchField } from "../../components/ui/ModuleHeader";
+import { HubShortcuts, type HubQuickLink } from "../../components/ui/ModuleHub";
 import { Pagination } from "../../components/ui/Pagination";
 import { StatusBadge } from "../../components/ui/StatusBadge";
+import {
+  AppliedFiltersHint,
+  FilterChip,
+  FiltersButton,
+  ListEmptyState,
+  ListErrorBanner,
+  ListHeader,
+  SummaryPanel,
+  ToolbarIconButton,
+} from "../../components/ui/SummaryPanel";
 import { ViewToggle, type ViewMode } from "../../components/ui/ViewToggle";
+import {
+  AttractionsListSkeleton,
+  AttractionsSummarySkeleton,
+  AttractionsTableSkeleton,
+} from "../../components/ui/skeleton/AttractionsSkeleton";
 import {
   consumeStaffStale,
   markStaffStale,
@@ -65,13 +84,8 @@ import {
 
 const PRIMARY = "#0644C7";
 
-const CARD_SHADOW = {
-  shadowColor: "#000",
-  shadowOffset: { width: 0, height: 2 },
-  shadowOpacity: 0.05,
-  shadowRadius: 8,
-  elevation: 2,
-} as const;
+/** Horizontal page padding (`px-4`) — the More shortcuts row bleeds past it. */
+const SCREEN_GUTTER = 16;
 
 const PER_PAGE_OPTIONS = [5, 10, 25, 50];
 
@@ -370,8 +384,7 @@ const AccountCard = ({
 }) => (
   <Pressable
     onPress={onPress}
-    className="bg-white dark:bg-neutral-900 rounded-2xl p-4 mb-3 shadow-sm active:opacity-90"
-    style={CARD_SHADOW}
+    className="bg-white dark:bg-neutral-900 rounded-2xl p-4 mb-3 border border-gray-200 dark:border-neutral-800 active:opacity-90"
     accessibilityRole="button"
     accessibilityLabel={`Manage ${user.name}`}
   >
@@ -427,97 +440,6 @@ const AccountCard = ({
       </View>
       <Feather name="more-horizontal" size={18} color="#9CA3AF" />
     </View>
-  </Pressable>
-);
-
-/** Full-width page action button — the same h-12 outlined/filled pair the Day
- *  Offs screen uses for its toolbar, so every screen's actions read alike. */
-const ActionButton = ({
-  icon,
-  label,
-  onPress,
-  variant = "secondary",
-}: {
-  icon: React.ComponentProps<typeof Feather>["name"];
-  label: string;
-  onPress: () => void;
-  variant?: "primary" | "secondary";
-}) => {
-  const primary = variant === "primary";
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      className={`flex-1 h-12 rounded-xl items-center justify-center flex-row gap-2 ${
-        primary
-          ? "bg-[#0644C7] active:opacity-90"
-          : "border border-gray-200 dark:border-neutral-700 active:opacity-70"
-      }`}
-    >
-      <Feather
-        name={icon}
-        size={primary ? 18 : 16}
-        color={primary ? "#FFFFFF" : PRIMARY}
-      />
-      <Text
-        numberOfLines={1}
-        className={
-          primary
-            ? "text-white font-semibold text-base"
-            : "text-gray-700 dark:text-gray-200 font-semibold text-sm"
-        }
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-};
-
-/** A single chip in the table's bulk-action toolbar (Activate / Deactivate /
- *  Delete). Mirrors the bookings bulk bar's chip look. */
-const BulkChip = ({
-  label,
-  icon,
-  tint,
-  loading,
-  disabled,
-  danger = false,
-  onPress,
-}: {
-  label: string;
-  icon: React.ComponentProps<typeof Feather>["name"];
-  tint: string;
-  loading: boolean;
-  disabled: boolean;
-  danger?: boolean;
-  onPress: () => void;
-}) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled}
-    accessibilityRole="button"
-    accessibilityLabel={label}
-    className={`flex-row items-center gap-1.5 px-3 py-2 rounded-xl border bg-white dark:bg-neutral-900 active:opacity-70 ${
-      danger
-        ? "border-red-200 dark:border-red-900/50"
-        : "border-gray-200 dark:border-neutral-700"
-    } ${disabled ? "opacity-50" : ""}`}
-  >
-    {loading ? (
-      <ActivityIndicator size="small" color={tint} />
-    ) : (
-      <Feather name={icon} size={14} color={tint} />
-    )}
-    <Text
-      className={`text-xs font-semibold ${
-        danger
-          ? "text-red-600 dark:text-red-400"
-          : "text-gray-700 dark:text-gray-200"
-      }`}
-    >
-      {label}
-    </Text>
   </Pressable>
 );
 
@@ -614,8 +536,6 @@ function emptyForm(): FormState {
 
 const ManageAccounts = () => {
   const insets = useSafeAreaInsets();
-  const { colorScheme } = useColorScheme();
-  const headerIcon = colorScheme === "dark" ? "#FFFFFF" : "#111827";
 
   const currentUser = getCurrentUser();
   const role = currentUser?.role;
@@ -648,6 +568,11 @@ const ManageAccounts = () => {
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   // Bulk-selection (table view). The parent owns the selected id set.
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  // Which table columns are drawn (the web's Columns dropdown).
+  const [showColumns, setShowColumns] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<Set<string>>(
+    defaultAccountColumnKeys,
+  );
   const [bulkBusy, setBulkBusy] = useState<"active" | "inactive" | "delete" | null>(
     null,
   );
@@ -914,6 +839,26 @@ const ManageAccounts = () => {
     !!hireFrom ||
     !!hireTo ||
     search.trim() !== "";
+
+  /** Applied-filters "Clear all": the sheet's filters only, search stays. */
+  const resetFilters = useCallback(() => {
+    setStatusFilter("all");
+    setUserTypeFilter("all");
+    setDepartmentFilter("all");
+    setLocationFilter("all");
+    setLastLoginFilter("any");
+    setCreatedFrom("");
+    setCreatedTo("");
+    setHireFrom("");
+    setHireTo("");
+  }, []);
+
+  // Per-role counts for the user-type chips, over the full loaded set.
+  const roleCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    accounts.forEach((a) => counts.set(a.role, (counts.get(a.role) ?? 0) + 1));
+    return counts;
+  }, [accounts]);
 
   const clearFilters = useCallback(() => {
     setStatusFilter("all");
@@ -1419,49 +1364,35 @@ const ManageAccounts = () => {
     }
   }, [filtered]);
 
+  // The page's secondary actions, laid out as module-hub shortcuts (as on
+  // Manage Attractions). Creating an account is the header's New button.
+  const moreShortcuts: HubQuickLink[] = [
+    { label: "Send Invitation", icon: "send", onPress: openInvite },
+    {
+      label: exporting ? "Exporting…" : "Export CSV",
+      icon: "download",
+      onPress: () => {
+        if (!exporting) exportCsv();
+      },
+    },
+  ];
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header */}
-      <View className="bg-white dark:bg-neutral-900 pt-12 pb-5 px-5 w-full relative overflow-hidden z-10 border-b border-gray-100 dark:border-neutral-800">
-        <View className="flex-row items-center justify-between relative z-10">
-          <Pressable
-            onPress={() => router.back()}
-            className="bg-gray-100 dark:bg-neutral-800 p-2 rounded-full"
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Feather name="chevron-left" size={20} color={headerIcon} />
-          </Pressable>
-          <Text className="text-gray-900 dark:text-white text-lg font-bold">
-            Manage Accounts
-          </Text>
-          {/* Export CSV lives in the header as an icon-only action. */}
-          {canManage ? (
-            <Pressable
-              onPress={exportCsv}
-              disabled={exporting}
-              className={`bg-gray-100 dark:bg-neutral-800 p-2 rounded-full ${
-                exporting ? "opacity-60" : ""
-              }`}
-              accessibilityRole="button"
-              accessibilityLabel="Export CSV"
-            >
-              {exporting ? (
-                <ActivityIndicator size="small" color={headerIcon} />
-              ) : (
-                <Feather name="download" size={20} color={headerIcon} />
-              )}
-            </Pressable>
-          ) : (
-            <View style={{ width: 36 }} />
-          )}
-        </View>
-      </View>
+      {/* Header — back, title, and the primary New (staff account) action. */}
+      <ModuleHeader
+        title="Manage Accounts"
+        action={
+          canManage
+            ? { onPress: openCreate, accessibilityLabel: "New staff account" }
+            : undefined
+        }
+      />
 
       <ScrollView
         className="flex-1"
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         refreshControl={
           <RefreshControl
@@ -1473,207 +1404,168 @@ const ManageAccounts = () => {
           />
         }
       >
-        <View className="px-5 pt-6">
+        <View className="px-4 mt-4">
           {/* Global workspace location selector (company-admin only). */}
-          <View className="mb-5">
+          <View className="mb-4">
             <LocationWorkspaceSelector />
           </View>
 
-          {/* The two write actions, side by side above the list. */}
-          {canManage && (
-            <View className="flex-row items-stretch gap-3 mb-3">
-              <ActionButton
-                icon="send"
-                label="Send Invitation"
-                onPress={openInvite}
-              />
-              <ActionButton
-                icon="plus"
-                label="Staff Account"
-                onPress={openCreate}
-                variant="primary"
-              />
-            </View>
-          )}
-
           {/* Error state */}
-          {!loading && error && (
-            <View className="bg-red-50 border border-red-100 rounded-2xl p-5 mb-5">
-              <Text className="text-red-600 font-semibold">Something went wrong</Text>
-              <Text className="text-red-500 text-sm mt-1">{error}</Text>
+          {!loading && !!error && (
+            <ListErrorBanner
+              title="Could not load accounts"
+              message={error}
+              onRetry={onRefresh}
+            />
+          )}
+
+          {/* Summary — one panel, four figures, divided by hairlines. */}
+          {loading ? (
+            <AttractionsSummarySkeleton />
+          ) : (
+            <SummaryPanel
+              figures={[
+                {
+                  icon: "users",
+                  title: "Total Accounts",
+                  value: String(totalAccounts),
+                  hint: `${activeCount} active`,
+                },
+                {
+                  icon: "shield",
+                  title: "Location Managers",
+                  value: String(managers.length),
+                  hint: `${activeManagers} active`,
+                },
+                {
+                  icon: "user",
+                  title: "Attendants",
+                  value: String(attendantsList.length),
+                  hint: `${activeAttendants} active`,
+                },
+                {
+                  icon: "user-plus",
+                  title: "New Accounts",
+                  value: String(newCount),
+                  hint: "Last 30 days",
+                },
+              ]}
+            />
+          )}
+
+          {/* More — the page's secondary actions as module-hub shortcuts. */}
+          {canManage && (
+            <View className="mt-5">
+              <HubShortcuts
+                title="More"
+                links={moreShortcuts}
+                gutter={SCREEN_GUTTER}
+              />
             </View>
           )}
 
-          {/* KPI cards */}
-          <View className="flex-row flex-wrap -mx-1.5 mb-3">
-            <View className="w-1/2">
-              <KpiCard
-                icon="users"
-                tone={{ bg: "#0644C720", tint: PRIMARY }}
-                title="Total Accounts"
-                value={String(totalAccounts)}
-                hint={`${activeCount} active`}
-              />
-            </View>
-            <View className="w-1/2">
-              <KpiCard
-                icon="shield"
-                tone={{ bg: "#3B82F620", tint: "#3B82F6" }}
-                title="Location Managers"
-                value={String(managers.length)}
-                hint={`${activeManagers} active`}
-              />
-            </View>
-            <View className="w-1/2">
-              <KpiCard
-                icon="user"
-                tone={{ bg: "#F59E0B20", tint: "#F59E0B" }}
-                title="Attendants"
-                value={String(attendantsList.length)}
-                hint={`${activeAttendants} active`}
-              />
-            </View>
-            <View className="w-1/2">
-              <KpiCard
-                icon="user-plus"
-                tone={{ bg: "#10B98120", tint: "#10B981" }}
-                title="New Accounts"
-                value={String(newCount)}
-                hint="Last 30 days"
-              />
-            </View>
-          </View>
-
-          {/* Search */}
-          <View className="flex-row items-center gap-2 bg-white dark:bg-neutral-900 px-4 py-3 rounded-xl border border-gray-100 dark:border-neutral-800 mt-2 mb-3">
-            <Feather name="search" size={16} color="#9CA3AF" />
-            <TextInput
+          {/* Search + Filters */}
+          <View className="flex-row items-center gap-2 mt-4 mb-3">
+            <SearchField
               value={search}
               onChangeText={setSearch}
-              placeholder="Search accounts..."
-              placeholderTextColor="#9CA3AF"
-              className="flex-1 text-sm text-gray-900 dark:text-white"
+              placeholder="Search accounts"
             />
-            {search.length > 0 && (
-              <Pressable onPress={() => setSearch("")} hitSlop={8}>
-                <Feather name="x" size={16} color="#9CA3AF" />
-              </Pressable>
-            )}
+            <FiltersButton
+              count={activeFilterCount}
+              onPress={() => setSheet("filters")}
+            />
           </View>
 
-          {/* Filters — one pill opening the full panel (same as the catalog
-              screens); every filter lives inside the sheet. */}
-          <FilterPill>
-            <PillSegment
-              label={
-                activeFilterCount > 0
-                  ? `Filters (${activeFilterCount})`
-                  : "Filters"
-              }
-              active={sheet === "filters" || activeFilterCount > 0}
-              onPress={() => setSheet("filters")}
-              renderIcon={(c) => <Feather name="sliders" size={15} color={c} />}
-            />
-          </FilterPill>
+          <AppliedFiltersHint count={activeFilterCount} onClear={resetFilters} />
 
-          {/* List header + top pagination (below the title, same state as bottom) */}
+          {/* User-type chips — a visible surface over the sheet's User Type
+              filter, not a second one: both write `userTypeFilter`. */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingRight: 4, gap: 8 }}
+            className="mb-4 -mx-1 px-1"
+          >
+            {USER_TYPE_OPTIONS.map((opt) => (
+              <FilterChip
+                key={opt.value}
+                label={opt.value === "all" ? "All" : opt.label}
+                count={
+                  loading
+                    ? undefined
+                    : opt.value === "all"
+                      ? accounts.length
+                      : (roleCounts.get(opt.value) ?? 0)
+                }
+                selected={userTypeFilter === opt.value}
+                onPress={() => setUserTypeFilter(opt.value)}
+              />
+            ))}
+          </ScrollView>
+
+          {/* List header — title + count, Columns (table only), layout toggle. */}
           {!loading && !error && (
-            <View className="mb-4 mt-1">
+            <ListHeader title="All Accounts" count={total}>
               <View className="flex-row items-center gap-2">
-                <Text
-                  numberOfLines={1}
-                  className="shrink text-lg font-bold text-gray-900 dark:text-white"
-                >
-                  Accounts
-                </Text>
-                <View className="shrink-0 bg-gray-100 dark:bg-neutral-800 px-2.5 py-0.5 rounded-full">
-                  <Text className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                    {total}
-                  </Text>
-                </View>
-                {/* Layout toggle (Table default / Cards grid). */}
-                <View className="ml-auto">
-                  <ViewToggle mode={viewMode} onChange={setViewMode} />
-                </View>
+                {viewMode === "table" && (
+                  <ToolbarIconButton
+                    icon="columns"
+                    label="Toggle columns"
+                    active={showColumns}
+                    onPress={() => setShowColumns(true)}
+                  />
+                )}
+                <ViewToggle mode={viewMode} onChange={setViewMode} />
               </View>
-              
-            </View>
+            </ListHeader>
           )}
 
           {/* Bulk-action toolbar — table view, shown while a selection exists. */}
           {viewMode === "table" && selectedIds.size > 0 && (
-            <View className="rounded-2xl border border-[#0644C7]/30 bg-blue-50 dark:bg-blue-900/20 p-3 mb-4">
-              <View className="flex-row items-center justify-between mb-3">
-                <Text className="text-sm font-semibold text-[#0644C7] dark:text-blue-300">
-                  {selectedIds.size} selected
-                </Text>
-                <Pressable
-                  onPress={clearSelection}
-                  disabled={bulkBusy !== null}
-                  hitSlop={8}
-                  className="flex-row items-center gap-1 active:opacity-70"
-                >
-                  <Feather name="x" size={14} color="#6B7280" />
-                  <Text className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Clear
-                  </Text>
-                </Pressable>
-              </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8 }}
-              >
-                <BulkChip
-                  label="Activate"
-                  icon="user-check"
-                  tint="#16A34A"
-                  loading={bulkBusy === "active"}
-                  disabled={bulkBusy !== null}
-                  onPress={() => runBulk("active")}
-                />
-                <BulkChip
-                  label="Deactivate"
-                  icon="user-x"
-                  tint="#B45309"
-                  loading={bulkBusy === "inactive"}
-                  disabled={bulkBusy !== null}
-                  onPress={() => runBulk("inactive")}
-                />
-                {isCompanyAdmin && (
-                  <BulkChip
-                    label="Delete"
-                    icon="trash-2"
-                    tint="#DC2626"
-                    danger
-                    loading={bulkBusy === "delete"}
-                    disabled={bulkBusy !== null}
-                    onPress={confirmBulkDelete}
-                  />
-                )}
-              </ScrollView>
-            </View>
+            <AttractionsBulkBar
+              count={selectedIds.size}
+              busy={
+                bulkBusy === "active"
+                  ? "activate"
+                  : bulkBusy === "inactive"
+                    ? "deactivate"
+                    : bulkBusy
+              }
+              onActivate={() => runBulk("active")}
+              onDeactivate={() => runBulk("inactive")}
+              onDelete={isCompanyAdmin ? confirmBulkDelete : undefined}
+              onClear={clearSelection}
+            />
           )}
 
           {/* List / states */}
           {loading ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-10 items-center shadow-sm">
-              <ActivityIndicator color={PRIMARY} />
-            </View>
+            viewMode === "table" ? (
+              <AttractionsTableSkeleton />
+            ) : (
+              <AttractionsListSkeleton />
+            )
           ) : !error && paged.length === 0 ? (
-            <View className="bg-white dark:bg-neutral-900 rounded-2xl p-8 items-center shadow-sm">
-              <View className="w-16 h-16 rounded-full bg-gray-100 dark:bg-neutral-800 items-center justify-center mb-3">
-                <Feather name="users" size={26} color="#9CA3AF" />
-              </View>
-              <Text className="text-gray-700 dark:text-gray-200 font-semibold text-lg">
-                No accounts found
-              </Text>
-              <Text className="text-gray-400 dark:text-gray-500 text-sm text-center mt-1 max-w-xs">
-                {hasActiveFilters
-                  ? "Try a different filter or search term."
-                  : "Create a staff account to get started."}
-              </Text>
-            </View>
+            accounts.length === 0 ? (
+              <ListEmptyState
+                icon="users"
+                title="No accounts yet"
+                message="Create a staff account to get started."
+                actionLabel={canManage ? "New Staff Account" : undefined}
+                actionIcon="plus"
+                primary
+                onAction={canManage ? openCreate : undefined}
+              />
+            ) : (
+              <ListEmptyState
+                icon="search"
+                title="No accounts found"
+                message="Try adjusting your search or filters."
+                actionLabel={hasActiveFilters ? "Clear search & filters" : undefined}
+                onAction={hasActiveFilters ? clearFilters : undefined}
+              />
+            )
           ) : (
             !error && (
               <>
@@ -1683,6 +1575,7 @@ const ManageAccounts = () => {
                     selectedIds={selectedIds}
                     onToggleRow={toggleRow}
                     onToggleAll={toggleAllVisible}
+                    visibleKeys={visibleColumns}
                     currentUserId={currentUser?.id}
                     canManage={canManage}
                     isCompanyAdmin={isCompanyAdmin}
@@ -1724,6 +1617,24 @@ const ManageAccounts = () => {
           )}
         </View>
       </ScrollView>
+
+      {/* Toggle Columns — mirrors the web table toolbar's Columns dropdown. */}
+      <ColumnsSheet
+        visible={showColumns}
+        columns={ACCOUNT_COLUMN_META}
+        visibleKeys={visibleColumns}
+        onToggle={(key) =>
+          setVisibleColumns((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          })
+        }
+        onShowAll={() => setVisibleColumns(defaultAccountColumnKeys())}
+        onReset={() => setVisibleColumns(defaultAccountColumnKeys())}
+        onClose={() => setShowColumns(false)}
+      />
 
       {/* Filters — one panel holding every filter (same shape as the catalog
           screens' FiltersSheet). Values apply live to the list behind it. */}

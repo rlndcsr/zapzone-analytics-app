@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { roleLabel, type StaffUser } from "../../services/usersService";
+import type { ColumnMeta } from "./ColumnsSheet";
 import { SelectableTable, type TableColumn } from "./SelectableTable";
 
 const PRIMARY = "#0644C7";
@@ -271,6 +272,24 @@ function buildColumns(h: Handlers): TableColumn<StaffUser>[] {
 }
 
 /**
+ * The columns the "Toggle Columns" sheet lists, in table order. Account and
+ * Actions are always drawn (the row needs a name and its controls).
+ */
+export const ACCOUNT_COLUMN_META: ColumnMeta[] = [
+  { key: "account", label: "Account", group: "Account", lockVisible: true },
+  { key: "contact", label: "Contact", group: "Account", lockVisible: false },
+  { key: "typeLocation", label: "Type & Location", group: "Role", lockVisible: false },
+  { key: "department", label: "Department", group: "Role", lockVisible: false },
+  { key: "lastLogin", label: "Last Login", group: "Activity", lockVisible: false },
+  { key: "status", label: "Status", group: "Activity", lockVisible: false },
+];
+
+const LOCKED_KEYS = new Set(["account", "actions"]);
+
+export const defaultAccountColumnKeys = (): Set<string> =>
+  new Set(ACCOUNT_COLUMN_META.map((c) => c.key));
+
+/**
  * Table layout for Manage Accounts — a thin wrapper over the generic
  * SelectableTable defining the web-parity account columns (Account · Contact ·
  * Type & Location · Department · Last Login · Status · Actions). The Status cell
@@ -286,15 +305,21 @@ export function AccountsTable({
   selectedIds,
   onToggleRow,
   onToggleAll,
+  visibleKeys,
   ...handlers
 }: {
   accounts: StaffUser[];
   selectedIds: Set<number>;
   onToggleRow: (id: number) => void;
   onToggleAll: () => void;
+  /** Columns to draw (see ACCOUNT_COLUMN_META); omitted = every column. */
+  visibleKeys?: Set<string>;
 } & Handlers) {
   const columns = useMemo(
-    () => buildColumns(handlers),
+    () =>
+      buildColumns(handlers).filter(
+        (c) => !visibleKeys || LOCKED_KEYS.has(c.key) || visibleKeys.has(c.key),
+      ),
     // Rebuild when the permission flags / current user change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -306,6 +331,7 @@ export function AccountsTable({
       handlers.onStatusPress,
       handlers.onResend,
       handlers.onDelete,
+      visibleKeys,
     ],
   );
   return (

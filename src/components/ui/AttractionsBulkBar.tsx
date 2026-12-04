@@ -67,7 +67,8 @@ const BulkButton = ({
  * unmounts it when the selection is cleared. Activate / Deactivate map to the
  * per-id status endpoints and Delete to the bulk-delete endpoint (see
  * attractionsService). `busy` marks which action is in flight so the whole bar
- * locks and the active button shows a spinner.
+ * locks and the active button shows a spinner. Leave `onDelete` out to hide
+ * Delete (Manage Accounts offers it to company admins only).
  */
 export function AttractionsBulkBar({
   count,
@@ -81,7 +82,7 @@ export function AttractionsBulkBar({
   busy: BulkAction | null;
   onActivate: () => void;
   onDeactivate: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onClear: () => void;
 }) {
   const locked = busy !== null;
@@ -127,14 +128,16 @@ export function AttractionsBulkBar({
           disabled={locked}
           onPress={onDeactivate}
         />
-        <BulkButton
-          variant="delete"
-          icon="trash-2"
-          label="Delete"
-          loading={busy === "delete"}
-          disabled={locked}
-          onPress={onDelete}
-        />
+        {onDelete && (
+          <BulkButton
+            variant="delete"
+            icon="trash-2"
+            label="Delete"
+            loading={busy === "delete"}
+            disabled={locked}
+            onPress={onDelete}
+          />
+        )}
       </View>
     </View>
   );
