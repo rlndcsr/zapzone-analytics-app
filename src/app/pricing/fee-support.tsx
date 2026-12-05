@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentProps,
 } from "react";
@@ -29,7 +30,7 @@ import {
   type FeeSupportFilterValues,
 } from "../../components/ui/FeeSupportFiltersSheet";
 import { FeeSupportDetailSheet } from "../../components/ui/FeeSupportDetailSheet";
-import { FeeSupportTable } from "../../components/ui/FeeSupportTable";
+import { DepositFlagBadge, FeeSupportTable } from "../../components/ui/FeeSupportTable";
 import { HubShortcuts, type HubQuickLink } from "../../components/ui/ModuleHub";
 import { Pagination } from "../../components/ui/Pagination";
 import {
@@ -52,9 +53,31 @@ import {
   markFeeSupportsStale,
   useFeeSupports,
 } from "../../lib/hooks/useFeeSupports";
+import { ApiError } from "../../lib/api";
 import { useActiveLocation } from "../../lib/location/activeLocationStore";
+import {
+  DEPOSIT_FLAG_LABEL,
+  DEPOSIT_UNRESOLVED_HINT,
+  UNKNOWN_DELETE_NOTICE,
+  UNKNOWN_STATUS_NOTICE,
+  depositColumnEvidence,
+  isDepositResolved,
+} from "../../lib/pricing/depositFee";
 import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
-import { getToken } from "../../lib/session";
+import {
+  canConfirm,
+  feeReplyOutcome,
+  isOwnerCurrent,
+} from "../../lib/pricing/feeMutationOwner";
+import { FEE_ADMIN_ONLY_MESSAGE, canManageFees } from "../../lib/pricing/feePermissions";
+import { captureOwner, readSessionView } from "../../lib/pricing/feeSessionReader";
+import {
+  getCurrentUser,
+  getToken,
+  useCurrentUserRole,
+  useSessionEpoch,
+} from "../../lib/session";
+import { useTerminalLocked } from "../../lib/staffTerminal/terminalStore";
 import {
   deleteFeeSupport,
   feeSupportLocationLabel,
@@ -87,6 +110,8 @@ const ENTITY_META: Record<
   membership: { icon: "credit-card", label: "Membership" },
 };
 
+/** Status pill — a toggle when `onPress` is given, a plain label otherwise (read-only role or
+ *  a fee whose deposit setting is unresolved, spec 007). */
 const StatusBadge = ({
   status,
   busy,
@@ -94,15 +119,17 @@ const StatusBadge = ({
 }: {
   status: FeeSupportRow["status"];
   busy: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }) => {
   const active = status === "active";
   return (
     <Pressable
       onPress={onPress}
-      disabled={busy}
-      accessibilityRole="button"
-      accessibilityLabel={active ? "Deactivate" : "Activate"}
+      disabled={busy || !onPress}
+      accessibilityRole={onPress ? "button" : "text"}
+      accessibilityLabel={
+        onPress ? (active ? "Deactivate" : "Activate") : active ? "Active" : "Inactive"
+      }
       className={`flex-row items-center gap-1 px-2.5 py-1 rounded-full ${
         active
           ? "bg-green-50 dark:bg-green-900/30"
@@ -169,6 +196,7 @@ type ColKey =
   | "calculation"
   | "application"
   | "chargeType"
+  | "addOnDeposit"
   | "entityType"
   | "entities"
   | "location"
@@ -179,6 +207,7 @@ const DEFAULT_COLS: Cols = {
   calculation: true,
   application: true,
   chargeType: true,
+  addOnDeposit: true,
   entityType: true,
   entities: true,
   location: true,
@@ -189,6 +218,7 @@ const COLUMN_META: { key: ColKey; label: string }[] = [
   { key: "calculation", label: "Calculation" },
   { key: "application", label: "Application" },
   { key: "chargeType", label: "Charge Type" },
+  { key: "addOnDeposit", label: "Add On Deposit" },
   { key: "entityType", label: "Entity Type" },
   { key: "entities", label: "Entities" },
   { key: "location", label: "Location" },
@@ -199,6 +229,8 @@ const FeeSupportCard = ({
   row,
   busy,
   cols,
+  canManage,
+  resolved,
   onToggle,
   onEdit,
   onDelete,
@@ -206,6 +238,10 @@ const FeeSupportCard = ({
   row: FeeSupportRow;
   busy: boolean;
   cols: Cols;
+  /** Company admin (spec 007 FR-015). */
+  canManage: boolean;
+  /** False while this fee's deposit setting is unresolved (D1). */
+  resolved: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -224,7 +260,11 @@ const FeeSupportCard = ({
           {row.feeName}
         </Text>
         {cols.status && (
-          <StatusBadge status={row.status} busy={busy} onPress={onToggle} />
+          <StatusBadge
+            status={row.status}
+            busy={busy}
+            onPress={canManage && resolved ? onToggle : undefined}
+          />
         )}
       </View>
 
@@ -254,6 +294,16 @@ const FeeSupportCard = ({
         {cols.chargeType && (
           <Field label="Charge Type" value={feeChargeTypeLabel(row.chargeType)} />
         )}
+        {cols.addOnDeposit && (
+          <View className="w-1/2 px-1 mb-2.5">
+            <Text className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide">
+              Add On Deposit
+            </Text>
+            <View className="mt-1">
+              <DepositFlagBadge flag={row.depositFlag} />
+            </View>
+          </View>
+        )}
         {cols.entityType && (
           <Field label="Entity Type" value={entity.label} icon={entity.icon} />
         )}
@@ -273,29 +323,39 @@ const FeeSupportCard = ({
         )}
       </View>
 
-      {/* Actions - improved button styling */}
-      <View className="flex-row items-center justify-end gap-2 mt-2 pt-3 border-t border-gray-100 dark:border-neutral-800">
-        <Pressable
-          onPress={onEdit}
-          className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-neutral-800 active:opacity-70"
-          accessibilityRole="button"
-          accessibilityLabel="Edit fee support"
-        >
-          <Feather name="edit-2" size={14} color="#6B7280" />
-          <Text className="text-sm font-medium text-gray-600 dark:text-gray-300">
-            Edit
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={onDelete}
-          className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/30 active:opacity-70"
-          accessibilityRole="button"
-          accessibilityLabel="Delete fee support"
-        >
-          <Feather name="trash-2" size={14} color="#EF4444" />
-          <Text className="text-sm font-medium text-red-500">Delete</Text>
-        </Pressable>
-      </View>
+      {/* Actions — company admins only (spec 007 FR-015). An unresolved fee keeps Edit (which
+          opens read-only) but loses Delete and the status switch (D1). */}
+      {canManage && (
+        <View className="flex-row items-center justify-end gap-2 mt-2 pt-3 border-t border-gray-100 dark:border-neutral-800">
+          {!resolved && (
+            <Text className="flex-1 text-xs text-amber-700 dark:text-amber-300" numberOfLines={2}>
+              {DEPOSIT_UNRESOLVED_HINT}
+            </Text>
+          )}
+          <Pressable
+            onPress={onEdit}
+            className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-neutral-800 active:opacity-70"
+            accessibilityRole="button"
+            accessibilityLabel="Edit fee support"
+          >
+            <Feather name="edit-2" size={14} color="#6B7280" />
+            <Text className="text-sm font-medium text-gray-600 dark:text-gray-300">
+              Edit
+            </Text>
+          </Pressable>
+          {resolved && (
+            <Pressable
+              onPress={onDelete}
+              className="flex-row items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-900/30 active:opacity-70"
+              accessibilityRole="button"
+              accessibilityLabel="Delete fee support"
+            >
+              <Feather name="trash-2" size={14} color="#EF4444" />
+              <Text className="text-sm font-medium text-red-500">Delete</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
     </View>
   );
 };
@@ -306,6 +366,7 @@ const FeeSupport = () => {
   const headerIcon = colorScheme === "dark" ? "#FFFFFF" : "#111827";
   const {
     feeSupports: allFeeSupports,
+    rowsOwner,
     loading,
     error,
     refetch,
@@ -346,6 +407,54 @@ const FeeSupport = () => {
   const [detailRow, setDetailRow] = useState<FeeSupportRow | null>(null);
   const [exporting, setExporting] = useState(false);
   const [locations, setLocations] = useState<LocationOption[]>([]);
+
+  // Re-render on every session or lock change, so the ownership checks below are re-read.
+  const sessionEpoch = useSessionEpoch();
+  const terminalLocked = useTerminalLocked();
+
+  // Only company admins change fees (spec 007 FR-015); every role can read, filter and export.
+  const role = useCurrentUserRole();
+  // Changes are offered only on rows loaded in the current session (F2, R2): rows from before a
+  // lock, unlock or switch stay readable but enable nothing until they are reloaded.
+  const rowsCurrent = isOwnerCurrent(rowsOwner, readSessionView());
+  const canManage = canManageFees(role) && rowsCurrent;
+  const canCreate = canManageFees(role);
+
+  // Whether each fee's deposit setting is known (D1, data-model §3b). The evidence is taken over
+  // every row the server returned, not just the current location's slice.
+  const listEvidence = useMemo(
+    () => depositColumnEvidence(allFeeSupports.map((r) => ({ id: r.id, flag: r.depositFlag }))),
+    [allFeeSupports],
+  );
+  const isResolved = useCallback(
+    (row: FeeSupportRow) => isDepositResolved(row.depositFlag, listEvidence),
+    [listEvidence],
+  );
+  // The rows as they are now — a handler or an open dialog re-checks against these, not the
+  // render it was created in.
+  const rowsRef = useRef({ rows: allFeeSupports, owner: rowsOwner });
+  rowsRef.current = { rows: allFeeSupports, owner: rowsOwner };
+  const resolvedNow = (id: number): boolean => {
+    const { rows, owner } = rowsRef.current;
+    if (!isOwnerCurrent(owner, readSessionView())) return false;
+    const row = rows.find((r) => r.id === id);
+    if (!row) return false;
+    const evidence = depositColumnEvidence(rows.map((r) => ({ id: r.id, flag: r.depositFlag })));
+    return isDepositResolved(row.depositFlag, evidence);
+  };
+
+  // A lock closes the detail sheet and drops any busy row; a new session, or an unlock, also
+  // reloads from the server so nothing optimistic from before survives (FR-028). No mutation is
+  // replayed.
+  const seenSessionRef = useRef({ sessionEpoch, terminalLocked });
+  useEffect(() => {
+    const prev = seenSessionRef.current;
+    seenSessionRef.current = { sessionEpoch, terminalLocked };
+    if (prev.sessionEpoch === sessionEpoch && prev.terminalLocked === terminalLocked) return;
+    setBusyId(null);
+    setDetailRow(null);
+    if (!terminalLocked) refetch();
+  }, [sessionEpoch, terminalLocked, refetch]);
 
   const loadLocations = useCallback(async () => {
     const token = getToken();
@@ -484,6 +593,7 @@ const FeeSupport = () => {
         "Calculation",
         "Application",
         "Charge Type",
+        "Add On Deposit",
         "Entity Type",
         "Entities",
         "Location",
@@ -498,6 +608,7 @@ const FeeSupport = () => {
           f.calculationType,
           f.applicationType,
           feeChargeTypeLabel(f.chargeType),
+          DEPOSIT_FLAG_LABEL[f.depositFlag],
           f.entityType,
           f.entityCount,
           feeSupportLocationLabel(f),
@@ -536,28 +647,48 @@ const FeeSupport = () => {
 
   const hasResults = filtered.length > 0;
 
-  // Toggle active state via PATCH /toggle-status, optimistic + reconcile.
+  // Toggle active state via PATCH /toggle-status, optimistic + reconcile. Allowed only for a
+  // company admin, on a fee whose deposit setting is resolved, and only while the session that
+  // pressed it is still the current one (spec 007 FR-017, FR-025, FR-026, D1).
   const handleToggle = async (row: FeeSupportRow) => {
-    const token = getToken();
-    if (!token) {
-      Alert.alert("Not signed in", "Please sign in again to update fees.");
+    if (!canManageFees(getCurrentUser()?.role)) {
+      Alert.alert("Not allowed", FEE_ADMIN_ONLY_MESSAGE);
       return;
     }
+    if (!resolvedNow(row.id)) return;
+    const owner = captureOwner();
+    if (!owner) return;
     const next = row.status !== "active";
     applyStatus(row.id, next);
     setBusyId(row.id);
     try {
-      const confirmed = await toggleFeeSupportStatus(token, row.id);
-      applyStatus(row.id, confirmed);
+      const confirmed = await toggleFeeSupportStatus(owner.token, row.id);
       markFeeSupportsStale();
+      // A previous session's reply may only mark the list for reload (FR-026).
+      if (feeReplyOutcome(owner, readSessionView(), null) === "stale") return;
+      applyStatus(row.id, confirmed);
     } catch (err) {
-      applyStatus(row.id, !next); // revert on failure
+      markFeeSupportsStale();
+      const outcome = feeReplyOutcome(
+        owner,
+        readSessionView(),
+        err instanceof ApiError ? err.status : 0,
+      );
+      if (outcome === "stale") return;
+      if (outcome === "unknown") {
+        // The switch may have happened (R5): don't revert or retry — reload what the server has.
+        void refetch();
+        Alert.alert(UNKNOWN_STATUS_NOTICE.title, UNKNOWN_STATUS_NOTICE.message);
+        return;
+      }
+      applyStatus(row.id, !next); // a definite refusal (4xx, including 403): revert
+      // A 403 carries the server's own message (ApiError extends Error).
       Alert.alert(
-        "Update failed",
-        err instanceof Error ? err.message : "Could not update status.",
+        "Couldn't update status",
+        err instanceof Error && err.message ? err.message : "Could not update status.",
       );
     } finally {
-      setBusyId(null);
+      if (isOwnerCurrent(owner, readSessionView())) setBusyId(null);
     }
   };
 
@@ -572,7 +703,16 @@ const FeeSupport = () => {
 
   // `afterDelete` lets the detail sheet close itself once its fee is gone,
   // instead of lingering over a row that no longer exists.
+  // The confirmation belongs to the session that opened it: pressing Delete after a lock, unlock
+  // or account switch sends nothing (spec 007 FR-017, FR-025, F2).
   const handleDelete = (row: FeeSupportRow, afterDelete?: () => void) => {
+    if (!canManageFees(getCurrentUser()?.role)) {
+      Alert.alert("Not allowed", FEE_ADMIN_ONLY_MESSAGE);
+      return;
+    }
+    if (!resolvedNow(row.id)) return;
+    const owner = captureOwner();
+    if (!owner) return;
     Alert.alert(
       "Delete fee support",
       `Delete "${row.feeName}"? This can't be undone.`,
@@ -582,29 +722,40 @@ const FeeSupport = () => {
           text: "Delete",
           style: "destructive",
           onPress: async () => {
-            const token = getToken();
-            if (!token) {
-              Alert.alert(
-                "Not signed in",
-                "Please sign in again to delete fees.",
-              );
-              return;
-            }
+            const view = readSessionView();
+            if (!canConfirm(owner, view, canManageFees(getCurrentUser()?.role))) return;
+            if (!resolvedNow(row.id)) return;
             setBusyId(row.id);
             try {
-              await deleteFeeSupport(token, row.id);
-              remove(row.id);
+              await deleteFeeSupport(owner.token, row.id);
               markFeeSupportsStale();
+              if (feeReplyOutcome(owner, readSessionView(), null) === "stale") return;
+              remove(row.id);
               afterDelete?.();
             } catch (err) {
+              markFeeSupportsStale();
+              const outcome = feeReplyOutcome(
+                owner,
+                readSessionView(),
+                err instanceof ApiError ? err.status : 0,
+              );
+              if (outcome === "stale") return;
+              if (outcome === "unknown") {
+                // The delete may have happened (R5): reload, never retry or claim a failure. The
+                // detail sheet closes, since its row may no longer exist.
+                void refetch();
+                afterDelete?.();
+                Alert.alert(UNKNOWN_DELETE_NOTICE.title, UNKNOWN_DELETE_NOTICE.message);
+                return;
+              }
               Alert.alert(
-                "Delete failed",
-                err instanceof Error
+                "Couldn't delete fee",
+                err instanceof Error && err.message
                   ? err.message
                   : "Could not delete fee support.",
               );
             } finally {
-              setBusyId(null);
+              if (isOwnerCurrent(owner, readSessionView())) setBusyId(null);
             }
           },
         },
@@ -649,15 +800,17 @@ const FeeSupport = () => {
           >
             Fee Supports
           </Text>
-          <Pressable
-            onPress={() => router.push("/pricing/create-fee-support")}
-            className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
-            accessibilityRole="button"
-            accessibilityLabel="Create fee support"
-          >
-            <Feather name="plus" size={16} color="#FFFFFF" />
-            <Text className="text-sm font-semibold text-white">New</Text>
-          </Pressable>
+          {canCreate && (
+            <Pressable
+              onPress={() => router.push("/pricing/create-fee-support")}
+              className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
+              accessibilityRole="button"
+              accessibilityLabel="Create fee support"
+            >
+              <Feather name="plus" size={16} color="#FFFFFF" />
+              <Text className="text-sm font-semibold text-white">New</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -679,6 +832,16 @@ const FeeSupport = () => {
         }
       >
         <View className="px-4 mt-4">
+          {/* Read-only for every role but company admin (spec 007 FR-015). */}
+          {!canCreate && (
+            <View className="flex-row items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-3 mb-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <Feather name="lock" size={14} color="#6B7280" />
+              <Text className="flex-1 text-xs text-gray-600 dark:text-gray-300">
+                {FEE_ADMIN_ONLY_MESSAGE}
+              </Text>
+            </View>
+          )}
+
           {/* Error state (nothing cached to show) */}
           {showError && (
             <ListErrorBanner
@@ -795,15 +958,23 @@ const FeeSupport = () => {
             )
           ) : showError ? null : !hasResults ? (
             feeSupports.length === 0 ? (
-              <ListEmptyState
-                icon="dollar-sign"
-                title="No fee supports yet"
-                message="Create a fee support to add fees to your entities."
-                actionLabel="New Fee Support"
-                actionIcon="plus"
-                primary
-                onAction={() => router.push("/pricing/create-fee-support")}
-              />
+              canCreate ? (
+                <ListEmptyState
+                  icon="dollar-sign"
+                  title="No fee supports yet"
+                  message="Create a fee support to add fees to your entities."
+                  actionLabel="New Fee Support"
+                  actionIcon="plus"
+                  primary
+                  onAction={() => router.push("/pricing/create-fee-support")}
+                />
+              ) : (
+                <ListEmptyState
+                  icon="dollar-sign"
+                  title="No fee supports yet"
+                  message="No fees have been set up."
+                />
+              )
             ) : (
               <ListEmptyState
                 icon="search"
@@ -826,6 +997,8 @@ const FeeSupport = () => {
                   rows={paged}
                   cols={cols}
                   busyId={busyId}
+                  canManage={canManage}
+                  isResolved={isResolved}
                   onToggle={handleToggle}
                   onEdit={handleEdit}
                   onDelete={handleDelete}
@@ -837,6 +1010,8 @@ const FeeSupport = () => {
                     row={row}
                     busy={busyId === row.id}
                     cols={cols}
+                    canManage={canManage}
+                    resolved={isResolved(row)}
                     onToggle={() => handleToggle(row)}
                     onEdit={() => handleEdit(row)}
                     onDelete={() => handleDelete(row)}
@@ -863,6 +1038,8 @@ const FeeSupport = () => {
         visible={detailRow !== null}
         row={detailRow}
         busy={detailRow != null && busyId === detailRow.id}
+        canManage={canManage}
+        resolved={detailRow != null && isResolved(detailRow)}
         onClose={() => setDetailRow(null)}
         onEdit={handleEdit}
         onDelete={(row) => handleDelete(row, () => setDetailRow(null))}

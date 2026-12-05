@@ -38,56 +38,6 @@ export function bookingFeeLine(fee: number, status: string): string | null {
     : `+$${fee.toFixed(2)} booking fee`;
 }
 
-/** "3.5%" — at most two decimals, no trailing zeros (web `bookingFeePercentLabel`). */
-export const bookingFeePercentLabel = (percent: number): string =>
-  `${Number((Number(percent) || 0).toFixed(2))}%`;
-
-/* ------------------------------------------------ location setting (company admins) */
-
-/** The Backend's `BookingFee::MAX_PERCENT`. */
-export const BOOKING_FEE_MAX_PERCENT = 10;
-
-export const BOOKING_FEE_PERCENT_ERROR =
-  "Enter a percentage from 0 to 10, with up to two decimals, for example 3.5.";
-
-const FEE_RE = /^\d{1,2}(\.\d{1,2})?$/;
-
-/** A stored or typed percentage as the field shows it: "0", "3.5", "2.25" (web `feeText`). */
-export function bookingFeeText(value: unknown): string {
-  const parsed = Number(value ?? 0);
-  return Number.isFinite(parsed) ? String(Number(parsed.toFixed(2))) : "0";
-}
-
-/** What the field keeps of a keystroke: digits and the decimal point (web `onChange`). */
-export const sanitizeBookingFeeInput = (text: string): string => text.replace(/[^\d.]/g, "");
-
-/**
- * Validate the typed percentage the way the web form does (and the Backend's
- * `numeric|min:0|max:10|decimal:0,2`). Blank means 0, which turns the fee off.
- */
-export function validateBookingFeePercent(
-  input: string,
-): { ok: true; percent: number } | { ok: false; error: string } {
-  const text = input.trim() === "" ? "0" : input.trim();
-  if (!FEE_RE.test(text) || Number(text) > BOOKING_FEE_MAX_PERCENT) {
-    return { ok: false, error: BOOKING_FEE_PERCENT_ERROR };
-  }
-  return { ok: true, percent: Number(text) };
-}
-
-/**
- * Whether a save should send `booking_fee_percent`: only when the value changed, so an
- * unchanged form never asks the Backend for a permission it might refuse (web parity).
- * When the current value could not be loaded, nothing is sent.
- */
-export function bookingFeePayload(
-  input: string,
-  loaded: number | null,
-): { booking_fee_percent: number } | null {
-  if (loaded === null) return null;
-  const result = validateBookingFeePercent(input);
-  if (!result.ok) return null;
-  return bookingFeeText(result.percent) !== bookingFeeText(loaded)
-    ? { booking_fee_percent: result.percent }
-    : null;
-}
+// The per-location booking fee *setting* was removed with Backend 2cb5913 / Web 1857a4d (spec 007,
+// US4): fees on online card payments are now "Add on deposit" Fee Supports. Only the display of
+// fees already recorded on payments remains here.

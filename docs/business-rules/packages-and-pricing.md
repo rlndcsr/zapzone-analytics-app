@@ -356,11 +356,11 @@
 ## Fees (BR-FEE)
 
 ### BR-FEE-001 — Fee support definition
-- **Rule:** Fee is fixed or percentage, additive (added on top) or inclusive (inside the price), for package/attraction/event/membership; it either applies to all items of that type (`applies_to_all`, re-evaluated for new items) or to ≥1 named item; `company_id` required on create.
+- **Rule:** Fee is fixed or percentage, additive (added on top) or inclusive (inside the price), for package/attraction/event/membership; it either applies to all items of that type (`applies_to_all`, re-evaluated for new items) or to ≥1 named item. From Backend `2cb5913` the company is derived server-side from the signed-in user; `company_id` is no longer required from the client.
 - **Workflow:** Fee Supports create/edit.
 - **Enforcement layer:** Backend (server-enforced); Mobile client logic (name, ≥1 item unless all)
-- **Evidence:** `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`); `FeeSupportController::store` (entity_ids closure), `::update`
-- **Exceptions:** No upper bound on a percentage fee on either side. Mobile omits `company_id` (KL-PRICE-003).
+- **Evidence:** `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`); `FeeSupportController::store` (entity_ids closure), `::update`; Backend `2cb5913` (company derived server-side).
+- **Exceptions:** No upper bound on an order-fee percentage on Mobile (Web: > 0, ≤ 100 %; KL-PRICE-018). A deposit fee has its own bounds (BR-FEE-005). Servers older than `2cb5913` still require `company_id`, which Mobile omits (KL-PRICE-003).
 - **Verification:** Source-verified
 - **Open questions:** Should percentage fees be capped?
 
@@ -407,6 +407,62 @@
   are pending.
 - **Open questions:** None.
 
+### BR-FEE-005 — Order fees and deposit fees (`add_on_deposit`)
+- **Rule:**
+  - A fee support is either an **order fee** (`add_on_deposit` false: added to the order total, as before) or a
+    **deposit fee** (`add_on_deposit` true).
+  - A deposit fee is percentage, additive and a Customer fee; it applies to packages, attractions or events only
+    (never membership plans); its amount is > 0, ≤ 10 and has at most two decimals.
+  - It is charged only on online customer card payments (deposit, full payment, or a balance paid online), never at
+    the desk. It is excluded from `/for-entity`, `applied_fees` and order totals. The per-location booking fee
+    setting it replaces is gone (Backend `2cb5913`, Web `1857a4d`).
+  - Mobile shows the setting in four states: "Added on deposit", "In order total", "Not reported" (key absent) and
+    "Unrecognised" (any other value). A missing or unreadable value is never shown as "In order total".
+  - Mobile never computes or sends a deposit-fee amount at checkout; staff payments never carry one.
+  - Create offers Yes only when the server's existing fees prove it supports the setting (one fee with a confirmed
+    value); an edit sends `add_on_deposit` only when the record reported it and staff changed it. A record whose
+    setting can't be confirmed is read-only on Mobile (D1): no edit, status switch or delete. A record is treated as
+    coming from an older server only when at least two distinct fees all omit the key and no record (with or without
+    an id) carries the key or a malformed value. This is a compatibility heuristic over existing replies, not Backend
+    version detection; anything short of a clean result keeps the fee read-only.
+  - A 2xx reply that doesn't confirm the requested setting is reported as saved but unconfirmed, never as a failure,
+    and nothing is resent. A transport failure, timeout or 5xx is an unknown outcome — for create, edit, status
+    switch and delete alike: never shown as a failure, never retried automatically, and the user is sent to the
+    reloaded list before another attempt.
+- **Workflow:** Fee Supports create/edit, list, table, detail sheet, CSV.
+- **Enforcement layer:** Backend (server-enforced validation and charging); Mobile client logic
+  (`src/lib/pricing/depositFee.ts`, `depositFeeForm.ts`).
+- **Evidence:** Backend `2cb5913` (`FeeSupportController::store`/`update`, the `add_on_deposit` migration); Web
+  `1857a4d` `FeeSupports.tsx` (L881–978); Mobile `depositFee.ts`, `depositFeeForm.ts`, `create-fee-support.tsx`,
+  `fee-support.tsx`.
+- **Exceptions:** A company with no fee supports can't choose Yes on Mobile (KL-PRICE-015). Every fee on an older
+  server with a single fee is read-only on Mobile (KL-PRICE-019).
+- **Verification:** Test-backed (`depositFee.test.ts`, `depositFeeForm.test.ts`); screens Source-verified; device and
+  integration checks pending (spec 007 D1–D23, I1–I5).
+- **Open questions:** None.
+
+### BR-FEE-006 — Only company admins change fees; changes belong to their session
+- **Rule:**
+  - Only `company_admin` creates, edits, switches on or off, or deletes a fee support, on Web and Mobile. Every staff
+    role can read the list, filters, detail sheet and CSV.
+  - The Backend also accepts `admin`, a role Mobile doesn't know; Mobile and Web keep it read-only (documented
+    discrepancy, KL-PRICE-014). The server's 403 stays the real boundary.
+  - Mobile re-checks the role at the moment of sending. Every fee mutation, confirmation dialog and open form
+    belongs to the session that started it: after a lock, unlock (even by the same employee), sign-out or account
+    switch, nothing is sent, no reply changes the screen, and the list only reloads (KL-PRICE-020). The same holds
+    for reads: the detail sheet clears and closes, and list rows loaded in an earlier session enable no change until
+    they are reloaded.
+- **Workflow:** Fee Supports list, create/edit route, Pricing hub quick link.
+- **Enforcement layer:** Backend (server-enforced, 403); Mobile client logic (`feePermissions.ts`,
+  `feeMutationOwner.ts`, `sessionEpochs.ts`).
+- **Evidence:** Backend `2cb5913` (`FeeSupportController` role check); Web `1857a4d`; Mobile `feePermissions.ts`,
+  `feeMutationOwner.ts`, `feeSessionReader.ts`, `src/lib/sessionEpochs.ts`.
+- **Exceptions:** `admin` (KL-PRICE-014).
+- **Verification:** Test-backed (`feePermissions.test.ts`, `feeMutationOwner.test.ts`, `feeDetailLoader.test.ts`,
+  `sessionEpochs.test.ts`, `sessionEpochWiring.test.ts`, and `sessionLifecycle.test.ts`, which drives the real session
+  and terminal stores); screens Source-verified; device checks pending.
+- **Open questions:** None.
+
 ### BR-FEE-002 — A missing fee total is not $0
 - **Rule:** A fee quote without a usable total is treated as "no data" (`null`), and callers keep the fee they already showed rather than charging zero fees.
 - **Workflow:** Shared pricing services.
@@ -424,7 +480,7 @@
 |---|---|---|---|
 | Add-on image | array `image: [dataUrl]` | `nullable|string` | string |
 | Bulk promo keys | `campaign_name`, `discount_type`, `discount_value`, `uses_per_code` | `name`, `type`, `value`, `usage_limit_per_code` | matches backend |
-| Special pricing / fee create | no `company_id` | `company_id` required | sends `company_id` (`|| 1`) |
+| Special pricing / fee create | no `company_id` | `company_id` required (fees: derived server-side from `2cb5913`) | sends `company_id` (`|| 1`) |
 | Special pricing one-time/monthly | no date / day picker | `specific_date`, `recurrence_value` required | pickers present |
 | Package `display_order` | `null` | nullable rule, NOT NULL column | number (default 0) |
 | Clearing schedules on edit | skipped when empty | empty list accepted | sends empty list |

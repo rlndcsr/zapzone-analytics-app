@@ -9,8 +9,13 @@ import {
 } from "react-native";
 
 import { formatDateET } from "../../lib/date/venueTime";
+import { DEPOSIT_FLAG_LABEL, DEPOSIT_UNRESOLVED_HINT } from "../../lib/pricing/depositFee";
 import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
-import { getCurrentUser, getToken } from "../../lib/session";
+import { loadOwnedFeeDetail } from "../../lib/pricing/feeDetailLoader";
+import { isOwnerCurrent, type SessionOwner } from "../../lib/pricing/feeMutationOwner";
+import { captureOwner, readSessionView } from "../../lib/pricing/feeSessionReader";
+import { useSessionEpoch } from "../../lib/session";
+import { useTerminalLocked } from "../../lib/staffTerminal/terminalStore";
 import { fetchAttractions } from "../../services/attractionsService";
 import { fetchPackages } from "../../services/bookingsService";
 import { fetchEvents } from "../../services/eventsService";
@@ -122,6 +127,10 @@ type Props = {
   row: FeeSupportRow | null;
   /** True while the parent is deleting this fee. */
   busy?: boolean;
+  /** Company admin (spec 007 FR-015); every other role gets a read-only sheet. */
+  canManage: boolean;
+  /** False while this fee's deposit setting is unresolved (D1): Delete is hidden. */
+  resolved: boolean;
   onClose: () => void;
   onEdit: (row: FeeSupportRow) => void;
   onDelete: (row: FeeSupportRow) => void;
@@ -139,58 +148,84 @@ export function FeeSupportDetailSheet({
   visible,
   row,
   busy = false,
+  canManage,
+  resolved,
   onClose,
   onEdit,
   onDelete,
 }: Props) {
   const [detail, setDetail] = useState<FeeSupportDetail | null>(null);
   const [entityNames, setEntityNames] = useState<string[] | null>(null);
+  // The session the loaded detail belongs to (spec 007, F2/D2); it is shown only while current.
+  const [detailOwner, setDetailOwner] = useState<SessionOwner | null>(null);
   const [loading, setLoading] = useState(false);
   const reqRef = useRef(0);
 
   /**
    * Load the fee, then resolve its entity ids against the list for its type —
    * the same lookups the create/edit form uses (packages go through the slim
-   * /api/mobile/packages endpoint).
+   * /api/mobile/packages endpoint). Both use the opening session's token, and a
+   * reply that lands after that session ended changes nothing (`loadOwnedFeeDetail`).
    */
   const loadDetail = useCallback(
     async (id: number, entityType: FeeSupportEntityType, locId: number | null) => {
-      const token = getToken();
-      const user = getCurrentUser();
-      if (!token) return;
+      const owner = captureOwner();
+      if (!owner) return;
       const rid = ++reqRef.current;
+      const isCurrent = () => rid === reqRef.current && isOwnerCurrent(owner, readSessionView());
       setLoading(true);
-      try {
-        const d = await fetchFeeSupport(token, id);
-        if (rid !== reqRef.current) return;
-        setDetail(d);
-        if (d.entityIds.length === 0) {
-          setEntityNames([]);
-          return;
-        }
-        const loc = locId ?? undefined;
-        let list: { id: number; name: string }[] = [];
-        if (entityType === "package") {
-          list = await fetchPackages(token, loc);
-        } else if (entityType === "attraction" && user) {
-          list = await fetchAttractions({ token, userId: user.id, locationId: loc });
-        } else if (entityType === "event" && user) {
-          list = await fetchEvents({ token, userId: user.id, locationId: loc });
-        } else if (entityType === "membership") {
-          list = await fetchMembershipPlans({ token, locationId: loc });
-        }
-        if (rid !== reqRef.current) return;
-        const byId = new Map(list.map((e) => [e.id, e.name]));
-        setEntityNames(d.entityIds.map((eid) => byId.get(eid) ?? `#${eid}`));
-      } catch {
-        // Best-effort: the sheet still shows everything the row carries.
-        if (rid === reqRef.current) setEntityNames(null);
-      } finally {
-        if (rid === reqRef.current) setLoading(false);
-      }
+      const loc = locId ?? undefined;
+      const result = await loadOwnedFeeDetail<FeeSupportDetail>({
+        owner,
+        isCurrent,
+        fetchDetail: (token) => fetchFeeSupport(token, id),
+        fetchEntities: async (token) => {
+          if (entityType === "package") return fetchPackages(token, loc);
+          if (entityType === "attraction") {
+            return fetchAttractions({ token, userId: owner.userId, locationId: loc });
+          }
+          if (entityType === "event") {
+            return fetchEvents({ token, userId: owner.userId, locationId: loc });
+          }
+          return fetchMembershipPlans({ token, locationId: loc });
+        },
+        onDetail: (d) => {
+          setDetail(d);
+          setDetailOwner(owner);
+        },
+      });
+      // A newer request, or a newer session, owns the sheet now.
+      if (result.kind === "stale") return;
+      // Best-effort: on failure the sheet still shows everything the row carries.
+      setDetail(result.detail);
+      setDetailOwner(result.detail ? owner : null);
+      setEntityNames(result.names);
+      setLoading(false);
     },
     [],
   );
+
+  // A lock, unlock, sign-out or account switch ends the sheet: whatever it loaded is cleared, any
+  // request in flight is disowned, and it closes — so unlocking, even as the same employee, never
+  // brings the old detail back. Reopening loads it again in the new session.
+  const sessionEpoch = useSessionEpoch();
+  const terminalLocked = useTerminalLocked();
+  const seenSessionRef = useRef({ sessionEpoch, terminalLocked });
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  useEffect(() => {
+    const prev = seenSessionRef.current;
+    if (prev.sessionEpoch === sessionEpoch && prev.terminalLocked === terminalLocked) return;
+    seenSessionRef.current = { sessionEpoch, terminalLocked };
+    reqRef.current++;
+    setDetail(null);
+    setDetailOwner(null);
+    setEntityNames(null);
+    setLoading(false);
+    if (visibleRef.current) closeRef.current();
+  }, [sessionEpoch, terminalLocked]);
 
   // Keyed on the fee id, so switching rows reloads but a list refetch doesn't.
   const rowId = row?.id;
@@ -214,6 +249,11 @@ export function FeeSupportDetailSheet({
     );
   }
 
+  // Loaded data is shown only while the session that loaded it is still current.
+  const owned = detailOwner != null && isOwnerCurrent(detailOwner, readSessionView());
+  const shownDetail = owned ? detail : null;
+  const shownNames = owned ? entityNames : null;
+
   const entity = ENTITY_META[row.entityType];
   const isPercent = row.calculationType === "percentage";
   const isAdditive = row.applicationType === "additive";
@@ -223,10 +263,12 @@ export function FeeSupportDetailSheet({
   const totalOn100 = isAdditive ? 100 + feeOn100 : 100;
 
   // The detail payload is authoritative for the count; the row is the fallback.
-  const entityCount = detail?.entityIds.length ?? row.entityCount;
-  const appliesToAll = detail?.appliesToAll ?? row.appliesToAll;
+  const entityCount = shownDetail?.entityIds.length ?? row.entityCount;
+  const appliesToAll = shownDetail?.appliesToAll ?? row.appliesToAll;
 
   const location = feeSupportLocationLabel(row);
+  // The record is authoritative once it lands; the list row is the fallback (spec 007 FR-002).
+  const depositFlag = shownDetail?.depositFlag ?? row.depositFlag;
 
   return (
     <BottomSheet
@@ -289,6 +331,11 @@ export function FeeSupportDetailSheet({
             value={feeChargeTypeLabel(row.chargeType)}
           />
           <DetailTile
+            icon="credit-card"
+            label="Add on deposit"
+            value={DEPOSIT_FLAG_LABEL[depositFlag]}
+          />
+          <DetailTile
             icon="calendar"
             label="Created"
             value={formatDateET(row.createdAt, { month: "short" })}
@@ -326,13 +373,13 @@ export function FeeSupportDetailSheet({
           />
         </View>
 
-        {loading && entityNames == null ? (
+        {loading && shownNames == null ? (
           <View className="py-2">
             <ActivityIndicator color={PRIMARY} />
           </View>
-        ) : entityNames && entityNames.length > 0 ? (
+        ) : shownNames && shownNames.length > 0 ? (
           <View>
-            {entityNames.map((name, i) => (
+            {shownNames.map((name, i) => (
               <View
                 key={`${name}-${i}`}
                 className="flex-row items-center gap-2.5 rounded-xl border border-gray-200 dark:border-neutral-700 bg-gray-50 dark:bg-neutral-800 px-3.5 py-2.5 mb-2"
@@ -357,7 +404,7 @@ export function FeeSupportDetailSheet({
               Every {entity.plural.replace(/s$/, "")}, including new ones
             </Text>
           </View>
-        ) : entityNames && entityNames.length === 0 ? (
+        ) : shownNames && shownNames.length === 0 ? (
           <Text className="text-sm text-gray-500 dark:text-gray-400">
             Not applied to any {entity.plural} yet.
           </Text>
@@ -368,37 +415,46 @@ export function FeeSupportDetailSheet({
           </Text>
         )}
 
-        {/* Footer actions */}
-        <View className="flex-row gap-3 mt-6">
-          <Pressable
-            onPress={() => onEdit(row)}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="Edit fee support"
-            className={`flex-1 flex-row items-center justify-center gap-2 py-3.5 rounded-xl bg-[#0644C7] ${
-              busy ? "opacity-60" : "active:opacity-90"
-            }`}
-          >
-            <Feather name="edit-2" size={16} color="#FFFFFF" />
-            <Text className="text-sm font-semibold text-white">Edit</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => onDelete(row)}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="Delete fee support"
-            className={`flex-1 flex-row items-center justify-center gap-2 py-3.5 rounded-xl bg-red-600 ${
-              busy ? "opacity-60" : "active:opacity-90"
-            }`}
-          >
-            {busy ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Feather name="trash-2" size={16} color="#FFFFFF" />
+        {/* Footer actions — company admins only (spec 007 FR-015). */}
+        {canManage && !resolved && (
+          <Text className="text-xs text-amber-700 dark:text-amber-300 mt-6">
+            {DEPOSIT_UNRESOLVED_HINT}
+          </Text>
+        )}
+        {canManage && (
+          <View className={`flex-row gap-3 ${resolved ? "mt-6" : "mt-3"}`}>
+            <Pressable
+              onPress={() => onEdit(row)}
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="Edit fee support"
+              className={`flex-1 flex-row items-center justify-center gap-2 py-3.5 rounded-xl bg-[#0644C7] ${
+                busy ? "opacity-60" : "active:opacity-90"
+              }`}
+            >
+              <Feather name="edit-2" size={16} color="#FFFFFF" />
+              <Text className="text-sm font-semibold text-white">Edit</Text>
+            </Pressable>
+            {resolved && (
+              <Pressable
+                onPress={() => onDelete(row)}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="Delete fee support"
+                className={`flex-1 flex-row items-center justify-center gap-2 py-3.5 rounded-xl bg-red-600 ${
+                  busy ? "opacity-60" : "active:opacity-90"
+                }`}
+              >
+                {busy ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Feather name="trash-2" size={16} color="#FFFFFF" />
+                )}
+                <Text className="text-sm font-semibold text-white">Delete</Text>
+              </Pressable>
             )}
-            <Text className="text-sm font-semibold text-white">Delete</Text>
-          </Pressable>
-        </View>
+          </View>
+        )}
       </ScrollView>
     </BottomSheet>
   );

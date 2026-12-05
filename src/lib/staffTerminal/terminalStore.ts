@@ -1,6 +1,8 @@
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 
+import { noteTerminalLockChange } from "../sessionEpochs";
+
 /**
  * This device as a shared terminal — the app's version of the web's
  * utils/staffTerminal + utils/terminalLock. Set up from Employee PINs ›
@@ -117,6 +119,8 @@ export function isTerminalLocked(): boolean {
 export function setTerminalLocked(next: boolean): void {
   if (next && !terminal) return;
   if (locked === next) return;
+  // Locking ends ownership of in-flight work (spec 007, read-only counter).
+  noteTerminalLockChange(locked, next);
   locked = next;
   notify();
   const write = next

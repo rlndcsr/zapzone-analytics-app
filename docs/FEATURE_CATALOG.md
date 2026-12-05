@@ -118,7 +118,7 @@ example, global notes have neither (KL-PKG-021).
 | Gift Cards | Create; counter sale; delete | `packages/gift-cards` | Partially implemented | SV | KL-PKG-016/017/022 | [P](features/packages-and-pricing.md#gift-cards) |
 | Promos | Single-code CRUD; bulk codes | `packages/promos` | Partially implemented | SV | KL-PKG-002/018/019/023 | [P](features/packages-and-pricing.md#promos-promo-codes) |
 | Special Pricing | Rule list, toggle, delete, export, create/edit | `pricing/pricing`, `create-special-pricing` | Partially implemented | SV | KL-PRICE-001/002/004/010 | [P](features/packages-and-pricing.md#special-pricing) |
-| Fee Supports | Fee list, toggle, delete, export, create/edit | `pricing/fee-support`, `create-fee-support` | Partially implemented | SV | KL-PRICE-003/004/011 | [P](features/packages-and-pricing.md#fee-supports) |
+| Fee Supports | Fee list, toggle, delete, export, create/edit, add on deposit, company-admin-only changes | `pricing/fee-support`, `create-fee-support` | Partially implemented | SV, TB | KL-PRICE-003/004/011/014–020 | [P](features/packages-and-pricing.md#fee-supports) |
 | Shared pricing services | Fee and special quotes, payment gate, package price | (library) | Implemented | TB | KL-PRICE-007 | [P](features/packages-and-pricing.md#shared-pricing-calculation-services) |
 
 ## Customers, waivers and memberships

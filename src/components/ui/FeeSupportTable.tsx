@@ -2,6 +2,7 @@ import { Feather } from "@expo/vector-icons";
 import { memo, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
+import { DEPOSIT_FLAG_LABEL, type DepositFlag } from "../../lib/pricing/depositFee";
 import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
 import {
   feeSupportLocationLabel,
@@ -52,7 +53,8 @@ const ENTITY_META: Record<
   },
 };
 
-/** Interactive status pill — same behaviour as the card's status toggle. */
+/** Status pill — a toggle when `onPress` is given, a plain label otherwise (read-only role or
+ *  a fee whose deposit setting is unresolved, spec 007). */
 const StatusBadge = ({
   status,
   busy,
@@ -60,15 +62,17 @@ const StatusBadge = ({
 }: {
   status: FeeSupportRow["status"];
   busy: boolean;
-  onPress: () => void;
+  onPress?: () => void;
 }) => {
   const active = status === "active";
   return (
     <Pressable
       onPress={onPress}
-      disabled={busy}
-      accessibilityRole="button"
-      accessibilityLabel={active ? "Deactivate" : "Activate"}
+      disabled={busy || !onPress}
+      accessibilityRole={onPress ? "button" : "text"}
+      accessibilityLabel={
+        onPress ? (active ? "Deactivate" : "Activate") : active ? "Active" : "Inactive"
+      }
       className={`flex-row items-center gap-1 self-start px-2.5 py-1 rounded-full ${
         active
           ? "bg-green-50 dark:bg-green-900/30"
@@ -93,12 +97,40 @@ const StatusBadge = ({
   );
 };
 
+/** "Add on deposit?" as Web 1857a4d shows it: emphasised when on the deposit, plain for the
+ *  order total, neutral gray when the server didn't confirm either (spec 007 data-model §2). */
+export const DepositFlagBadge = ({ flag }: { flag: DepositFlag }) => {
+  if (flag === "deposit") {
+    return (
+      <View className="flex-row items-center gap-1 self-start px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/30">
+        <Feather name="credit-card" size={11} color="#0644C7" />
+        <Text numberOfLines={1} className="text-xs font-medium text-[#0644C7] dark:text-blue-300">
+          {DEPOSIT_FLAG_LABEL.deposit}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Text
+      numberOfLines={1}
+      className={
+        flag === "order"
+          ? "text-sm text-gray-600 dark:text-gray-300"
+          : "text-sm text-gray-400 dark:text-gray-500"
+      }
+    >
+      {DEPOSIT_FLAG_LABEL[flag]}
+    </Text>
+  );
+};
+
 /** Column-visibility toggles shared with the card view. */
 export type FeeColKey =
   | "amount"
   | "calculation"
   | "application"
   | "chargeType"
+  | "addOnDeposit"
   | "entityType"
   | "entities"
   | "location"
@@ -109,6 +141,10 @@ const CELL_TEXT = "text-sm text-gray-600 dark:text-gray-300";
 
 type RowContext = {
   busy: boolean;
+  /** Company admin (spec 007 FR-015): the only role that sees mutation controls. */
+  canManage: boolean;
+  /** False while this fee's deposit setting is unresolved (D1): no status switch, no Delete. */
+  resolved: boolean;
   /** Opens the detail sheet — the row itself isn't tappable. */
   onView: () => void;
   onToggle: () => void;
@@ -187,6 +223,13 @@ const COLUMNS: Column[] = [
     ),
   },
   {
+    key: "addOnDeposit",
+    label: "Add On Deposit",
+    width: 160,
+    toggle: "addOnDeposit",
+    render: (row) => <DepositFlagBadge flag={row.depositFlag} />,
+  },
+  {
     key: "entityType",
     label: "Entity Type",
     width: 150,
@@ -243,7 +286,11 @@ const COLUMNS: Column[] = [
     width: 120,
     toggle: "status",
     render: (row, ctx) => (
-      <StatusBadge status={row.status} busy={ctx.busy} onPress={ctx.onToggle} />
+      <StatusBadge
+        status={row.status}
+        busy={ctx.busy}
+        onPress={ctx.canManage && ctx.resolved ? ctx.onToggle : undefined}
+      />
     ),
   },
   {
@@ -260,22 +307,29 @@ const COLUMNS: Column[] = [
         >
           <Feather name="eye" size={15} color="#6B7280" />
         </Pressable>
-        <Pressable
-          onPress={ctx.onEdit}
-          className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-neutral-800 items-center justify-center"
-          accessibilityRole="button"
-          accessibilityLabel="Edit fee support"
-        >
-          <Feather name="edit-2" size={15} color="#6B7280" />
-        </Pressable>
-        <Pressable
-          onPress={ctx.onDelete}
-          className="w-8 h-8 rounded-lg bg-red-50 dark:bg-red-900/30 items-center justify-center"
-          accessibilityRole="button"
-          accessibilityLabel="Delete fee support"
-        >
-          <Feather name="trash-2" size={15} color="#EF4444" />
-        </Pressable>
+        {ctx.canManage && (
+          <Pressable
+            onPress={ctx.onEdit}
+            className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-neutral-800 items-center justify-center"
+            accessibilityRole="button"
+            accessibilityLabel="Edit fee support"
+          >
+            <Feather name="edit-2" size={15} color="#6B7280" />
+          </Pressable>
+        )}
+        {ctx.canManage && ctx.resolved && (
+          <Pressable
+            onPress={ctx.onDelete}
+            className="w-8 h-8 rounded-lg bg-red-50 dark:bg-red-900/30 items-center justify-center"
+            accessibilityRole="button"
+            accessibilityLabel="Delete fee support"
+          >
+            <Feather name="trash-2" size={15} color="#EF4444" />
+          </Pressable>
+        )}
+        {ctx.canManage && !ctx.resolved && (
+          <Feather name="pause-circle" size={15} color="#D97706" accessibilityLabel="Changes paused" />
+        )}
       </View>
     ),
   },
@@ -295,6 +349,8 @@ export const FeeSupportTable = memo(function FeeSupportTable({
   rows,
   cols,
   busyId,
+  canManage,
+  isResolved,
   onView,
   onToggle,
   onEdit,
@@ -303,6 +359,8 @@ export const FeeSupportTable = memo(function FeeSupportTable({
   rows: FeeSupportRow[];
   cols: FeeCols;
   busyId: number | null;
+  canManage: boolean;
+  isResolved: (row: FeeSupportRow) => boolean;
   onView: (row: FeeSupportRow) => void;
   onToggle: (row: FeeSupportRow) => void;
   onEdit: (row: FeeSupportRow) => void;
@@ -342,6 +400,8 @@ export const FeeSupportTable = memo(function FeeSupportTable({
           {rows.map((row, i) => {
             const ctx: RowContext = {
               busy: busyId === row.id,
+              canManage,
+              resolved: isResolved(row),
               onView: () => onView(row),
               onToggle: () => onToggle(row),
               onEdit: () => onEdit(row),

@@ -1,4 +1,5 @@
 import { apiRequest } from "../lib/api";
+import { parseDepositFlag, type DepositFlag } from "../lib/pricing/depositFee";
 import {
   normalizeFeeChargeType,
   type FeeChargeType,
@@ -32,6 +33,8 @@ export type FeeSupportRow = {
   /** Covers every item of its type — `entityCount` is meaningless when true. */
   appliesToAll: boolean;
   status: FeeSupportStatus;
+  /** `add_on_deposit` in four states — a missing key is never "In order total" (spec 007). */
+  depositFlag: DepositFlag;
   locationId: number | null;
   locationName: string;
   companyName: string;
@@ -53,6 +56,8 @@ type RawFeeSupport = {
   applies_to_all?: boolean | number | null;
   entity_type?: string | null;
   is_active?: boolean | null;
+  /** Backend 2cb5913 with its migration; absent on older servers. Read via parseDepositFlag. */
+  add_on_deposit?: unknown;
   created_at?: string | null;
   location_id?: number | null;
   location?: { id?: number; name?: string | null } | null;
@@ -152,6 +157,7 @@ function mapFeeSupport(raw: RawFeeSupport): FeeSupportRow {
     entityCount: parseEntityIds(raw.entity_ids).length,
     appliesToAll: !!raw.applies_to_all,
     status: raw.is_active ? "active" : "inactive",
+    depositFlag: parseDepositFlag(raw),
     locationId: raw.location?.id ?? raw.location_id ?? null,
     locationName: raw.location?.name?.trim() || "",
     companyName: raw.company?.company_name?.trim() || "",
@@ -192,6 +198,28 @@ export async function fetchFeeSupports({
         new Date(b.createdAt ?? 0).getTime() -
         new Date(a.createdAt ?? 0).getTime(),
     );
+}
+
+/**
+ * GET /api/fee-supports?per_page=5 — a few raw records, read only for whether they carry
+ * `add_on_deposit` (spec 007: create-form support and legacy-server evidence). The existing list
+ * endpoint and parameter; no capability endpoint exists. Null when the request fails or the reply
+ * isn't the expected shape — the caller treats that as "unknown", never as unsupported.
+ */
+export async function fetchDepositProbeRows(
+  token: string,
+  signal?: AbortSignal,
+): Promise<unknown[] | null> {
+  try {
+    const res = await apiRequest<{ data?: { fee_supports?: unknown } }>(
+      "/api/fee-supports?per_page=5",
+      { token, signal },
+    );
+    const rows = res?.data?.fee_supports;
+    return Array.isArray(rows) ? rows : null;
+  } catch {
+    return null;
+  }
 }
 
 type ToggleResponse = {
@@ -248,18 +276,30 @@ export type FeeSupportInput = {
    * keeps its stored value otherwise — build it with `feeChargeTypePayload`.
    */
   charge_type?: FeeChargeType;
+  /**
+   * Added on the deposit (Backend 2cb5913). Always sent on create; on edit only when staff changed
+   * a confirmed value — build it with `depositPayload`.
+   */
+  add_on_deposit?: boolean;
 };
+
+/** What a create/update reply reported back, for the save confirmation (spec 007, FR-011). */
+export type FeeSupportSaveResult = { reported: DepositFlag };
+
+const savedDepositFlag = (res: unknown): DepositFlag =>
+  parseDepositFlag((res as { data?: unknown } | null)?.data);
 
 /** POST /api/fee-supports — create a fee support rule. */
 export async function createFeeSupport(
   token: string,
   input: FeeSupportInput,
-): Promise<void> {
-  await apiRequest<{ success?: boolean }>("/api/fee-supports", {
+): Promise<FeeSupportSaveResult> {
+  const res = await apiRequest<{ success?: boolean; data?: unknown }>("/api/fee-supports", {
     method: "POST",
     token,
     body: input,
   });
+  return { reported: savedDepositFlag(res) };
 }
 
 /** Editable detail for one fee support (prefills the edit form). */
@@ -276,6 +316,8 @@ export type FeeSupportDetail = {
   isActive: boolean;
   /** As shown — the edit form's starting point (see feeChargeTypePayload). */
   chargeType: FeeChargeType;
+  /** `add_on_deposit` in four states; decides the edit kind (spec 007, FR-012). */
+  depositFlag: DepositFlag;
 };
 
 /** GET /api/fee-supports/{id} — full record for the edit form. */
@@ -312,6 +354,7 @@ export async function fetchFeeSupport(
     appliesToAll: !!r.applies_to_all,
     isActive: r.is_active == null ? true : !!r.is_active,
     chargeType: normalizeFeeChargeType(r.charge_type),
+    depositFlag: parseDepositFlag(r),
   };
 }
 
@@ -320,10 +363,11 @@ export async function updateFeeSupport(
   token: string,
   id: number,
   input: FeeSupportInput,
-): Promise<void> {
-  await apiRequest<{ success?: boolean }>(`/api/fee-supports/${id}`, {
+): Promise<FeeSupportSaveResult> {
+  const res = await apiRequest<{ success?: boolean; data?: unknown }>(`/api/fee-supports/${id}`, {
     method: "PUT",
     token,
     body: input,
   });
+  return { reported: savedDepositFlag(res) };
 }

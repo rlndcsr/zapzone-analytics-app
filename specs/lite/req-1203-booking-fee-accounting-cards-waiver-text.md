@@ -35,6 +35,12 @@ Approval pending. **Device check pending.**
   words the notices as the web RefundModal does. `amount` stays the server's pre-fee amount.
 
 ### 2. Location booking fee (Edit Location sheet, `attendants.tsx`)
+
+> **Superseded by spec 007** (`specs/007-deposit-fees-fee-authorization/`, 2026-12-05). Backend `2cb5913` and
+> Web `1857a4d` removed the per-location booking fee setting; fees on online card payments are now "Add on deposit"
+> Fee Supports. Mobile removed this field, `fetchBookingFeePercent` and the setting helpers in `bookingFee.ts`.
+> The display of fees already recorded on payments (§1) is unchanged. The text below is kept as history.
+
 - Shown to `company_admin` only (the Backend refuses others with 403). The current value comes from
   `GET /api/booking-fee?location_id=` (`percent`), because `/api/mobile/locations` does not carry it.
 - Validation as the web/Backend: 0–10, up to two decimals, blank = 0. Sent only when changed. If the current

@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useColorScheme } from "nativewind";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -39,13 +39,6 @@ import {
 import { getCurrentUser, getToken } from "../../lib/session";
 import { staffDeleteMessage } from "../../lib/staffDeleteMessage";
 import {
-  bookingFeePayload,
-  bookingFeeText,
-  sanitizeBookingFeeInput,
-  validateBookingFeePercent,
-} from "../../lib/payments/bookingFee";
-import {
-  fetchBookingFeePercent,
   fetchLocationById,
   updateLocation,
   type LocationOption,
@@ -537,14 +530,6 @@ const ManageAttendants = () => {
     email: "",
   });
   const [editLocSaving, setEditLocSaving] = useState(false);
-  // Booking fee (Requirements PDF 12-03): company admins only, as on the web. `loaded` is the
-  // stored value from GET /api/booking-fee; null while loading or when it could not be read, in
-  // which case the field is locked and a save leaves the fee untouched.
-  const [feeInput, setFeeInput] = useState("0");
-  const [feeLoaded, setFeeLoaded] = useState<number | null>(null);
-  const [feeState, setFeeState] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [feeError, setFeeError] = useState<string | null>(null);
-  const feeRequestRef = useRef(0);
 
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteUserType, setInviteUserType] = useState<"attendant" | "manager">(
@@ -1264,28 +1249,8 @@ const ManageAttendants = () => {
       phone: locationDetail?.phone ?? "",
       email: locationDetail?.email ?? "",
     });
-    setFeeError(null);
-    setFeeInput("0");
-    setFeeLoaded(null);
-    const token = getToken();
-    if (isCompanyAdmin && token && editLocationId != null) {
-      const request = ++feeRequestRef.current;
-      setFeeState("loading");
-      fetchBookingFeePercent(token, editLocationId)
-        .then((percent) => {
-          if (request !== feeRequestRef.current) return;
-          setFeeLoaded(percent);
-          setFeeInput(bookingFeeText(percent ?? 0));
-          setFeeState(percent === null ? "error" : "ready");
-        })
-        .catch(() => {
-          if (request === feeRequestRef.current) setFeeState("error");
-        });
-    } else {
-      setFeeState("idle");
-    }
     setSheet("editLocation");
-  }, [locationDetail, ownLocation, isCompanyAdmin, editLocationId]);
+  }, [locationDetail, ownLocation]);
 
   const saveEditLocation = useCallback(async () => {
     const token = getToken();
@@ -1300,17 +1265,6 @@ const ManageAttendants = () => {
       Alert.alert("Invalid phone", "Invalid phone format. Example: (555) 123-4567");
       return;
     }
-    const canSetFee = isCompanyAdmin && feeState === "ready";
-    if (canSetFee) {
-      const checked = validateBookingFeePercent(feeInput);
-      if (!checked.ok) {
-        setFeeError(checked.error);
-        Alert.alert("Check the booking fee", checked.error);
-        return;
-      }
-    }
-    setFeeError(null);
-    const feeChange = canSetFee ? bookingFeePayload(feeInput, feeLoaded) : null;
     setEditLocSaving(true);
     try {
       const address = editLoc.address.trim();
@@ -1326,9 +1280,7 @@ const ManageAttendants = () => {
         zip_code: zip,
         phone,
         email,
-        ...(feeChange ?? {}),
       });
-      if (feeChange) setFeeLoaded(feeChange.booking_fee_percent);
       // Reflect the change in the banner immediately (avoids re-hitting the
       // heavy GET /locations/{id}).
       setLocationDetail((prev) => ({
@@ -1354,7 +1306,7 @@ const ManageAttendants = () => {
     } finally {
       setEditLocSaving(false);
     }
-  }, [editLoc, editLocationId, isCompanyAdmin, feeState, feeInput, feeLoaded]);
+  }, [editLoc, editLocationId]);
 
   // "Your Location" banner values (detail preferred, cached session fallback).
   const locName = locationDetail?.name ?? ownLocation?.name ?? "";
@@ -2607,46 +2559,6 @@ const ManageAttendants = () => {
                 onSelect={(email) => setEditLoc((s) => ({ ...s, email }))}
               />
             </View>
-
-            {isCompanyAdmin && (
-              <View>
-                <TextField
-                  label="Booking fee (%)"
-                  value={feeInput}
-                  onChangeText={(v) => {
-                    setFeeInput(sanitizeBookingFeeInput(v));
-                    setFeeError(null);
-                  }}
-                  placeholder="0"
-                  keyboardType="decimal-pad"
-                  disabled={feeState !== "ready" || editLocSaving}
-                  accessibilityLabel="Booking fee percentage"
-                />
-                {feeState === "loading" && (
-                  <Text className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">
-                    Loading the current booking fee…
-                  </Text>
-                )}
-                {feeState === "error" && (
-                  <Text className="text-xs text-amber-700 dark:text-amber-400 mt-1.5">
-                    {"The current booking fee couldn't be loaded, so it can't be changed right now. Saving keeps it as it is."}
-                  </Text>
-                )}
-                {!!feeError && (
-                  <Text className="text-xs text-red-600 dark:text-red-400 mt-1.5">{feeError}</Text>
-                )}
-                <Text className="text-xs text-gray-400 dark:text-gray-500 mt-1.5">
-                  Added on top of card payments guests make on the booking site at this location:
-                  deposits, full payments and balances paid online. Payments taken at the desk
-                  never include it. Set 0 to turn it off.
-                </Text>
-                <Text className="text-xs text-amber-700 dark:text-amber-400 mt-1">
-                  Card networks count a fee charged only on card payments as a surcharge, which has
-                  its own rules (for example a 3% cap on Visa, no surcharge on debit cards, and
-                  limits in some states). Check with your card processor before turning it on.
-                </Text>
-              </View>
-            )}
 
             <Pressable
               onPress={saveEditLocation}

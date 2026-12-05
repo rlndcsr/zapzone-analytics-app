@@ -10,6 +10,7 @@ import {
 // TEMP: investigation instrumentation — see docs/MAX_UPDATE_DEPTH_DEBUG_REPORT.md
 import { authDebug, registerAuthDebugSource } from "./debug/authDebug";
 import { resetActiveLocation } from "./location/activeLocationStore";
+import { advanceSessionEpoch, getSessionEpoch } from "./sessionEpochs";
 
 const TOKEN_KEY = "zapzone_auth_token";
 const USER_KEY = "zapzone_auth_user";
@@ -67,6 +68,8 @@ function persistableUser(user: AuthUser): AuthUser {
 
 // Saves the session after login and starts the inactivity timer
 export async function setSession(token: string, user: AuthUser): Promise<void> {
+  // A new session ends ownership of anything the previous one started (spec 007, read-only counter).
+  advanceSessionEpoch();
   authDebug("session.setSession begin", { incomingUserId: user.id });
   const now = Date.now();
   // Captured before the swap: any incoming user that isn't the one already in
@@ -219,6 +222,8 @@ export function isAuthenticated(): boolean {
  * behaviour belongs to one call site instead of a flag threaded through here.
  */
 export async function clearSession(): Promise<void> {
+  // Ending the session ends ownership too (spec 007, read-only counter).
+  advanceSessionEpoch();
   authDebug("session.clearSession begin");
   authToken = null;
   authUser = null;
@@ -315,4 +320,10 @@ function getRoleSnapshot(): UserRole | null {
  *  this instead of a getCurrentUser() snapshot taken at mount. */
 export function useCurrentUserRole(): UserRole | null {
   return useSyncExternalStore(subscribeAuth, getRoleSnapshot, getRoleSnapshot);
+}
+
+/** Reactive session counter (spec 007): changes on every sign-in, PIN unlock, account switch
+ *  and sign-out, so a screen can end work that belonged to the previous session. */
+export function useSessionEpoch(): number {
+  return useSyncExternalStore(subscribeAuth, getSessionEpoch, getSessionEpoch);
 }

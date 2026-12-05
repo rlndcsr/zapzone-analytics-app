@@ -272,8 +272,30 @@
 ### Fee Supports
 
 - **Purpose:** Extra fees (fixed or percentage; additive or inclusive) applied to packages, attractions, events or memberships.
-- **Implementation status:** Partially implemented · **Verification:** Source-verified; Device verification required for the create path (KL-PRICE-003).
-- **Routes / screens:** `src/app/pricing/fee-support.tsx` (card/table view, filters, detail, toggle, delete, CSV export, KPIs); `src/app/pricing/create-fee-support.tsx` (create/edit: name, location, calculation type, amount, application type, **charge type**, entity type, "apply to all" or item checklist, active; $100 preview).
+- **Implementation status:** Partially implemented · **Verification:** Source-verified and Test-backed (spec 007 logic); Device and integration verification pending (spec 007 D1–D23, I1–I5).
+- **Routes / screens:** `src/app/pricing/fee-support.tsx` (card/table view, filters, detail, toggle, delete, CSV export, KPIs); `src/app/pricing/create-fee-support.tsx` (create/edit: name, location, **Add on deposit?**, calculation type, amount, application type, **charge type**, entity type, "apply to all" or item checklist, active; $100 preview).
+- **Add on deposit (spec 007, Web `1857a4d` / Backend `2cb5913`, BR-FEE-005):**
+  - The form shows Web's "Add on deposit?" No/Yes control with Web's hints. While Yes: Calculation is Percentage,
+    Application Additive and Charge Type Customer fee, all locked; Membership Plans can't be chosen; the amber card
+    surcharge warning shows; the preview reads "Preview ($100 paid online): … charged to the card"; the amount must be
+    > 0, ≤ 10, two decimals. Switching back to No restores what Yes replaced (`depositFeeForm.ts`, transitions T1–T14).
+  - **Create:** Yes is offered only when `GET /api/fee-supports?per_page=5` proves the server reports the setting
+    (`checking` / `supported` / `unsupported` / `unknown`, with "Check again"). The result belongs to the form and is
+    never cached.
+  - **Edit:** the record's flag decides the mode: confirmed → full form with the control; older server (≥ 2 distinct
+    fees, none reporting the key) → full form without the control and a notice; anything else → **fully read-only**
+    (every field, Active included; no Save) with a notice and "Check again" (D1). An edit sends `add_on_deposit`
+    only when it changed.
+  - **Save:** a 2xx that doesn't confirm the setting shows "Fee created / Changes saved — deposit setting not
+    confirmed" and is never a failure. A transport failure, timeout or 5xx is an unknown outcome: create disables
+    Save and points to the list; edit shows a warning. Nothing is retried automatically.
+  - **Indicator:** "Add On Deposit" on the cards, a toggleable table column, the detail sheet and the CSV, in four
+    states ("Added on deposit", "In order total", "Not reported", "Unrecognised").
+  - In the list, a fee whose setting is unresolved shows "Changes paused — deposit setting not confirmed": no status
+    switch and no Delete; Edit opens the read-only form.
+- **Edit Location:** no longer has a booking fee field; the per-location booking fee setting (`booking_fee_percent`,
+  `GET /api/booking-fee`) was removed with Backend `2cb5913`. Fees already recorded on payments
+  (`payments.booking_fee`) are still shown in Payments and accounting.
 - **Charge type (WS4 Phase 1, Web `47b70b1` / Backend `2bbd0fa`):**
   - Each fee support is a **Customer fee** (`fee`) or a **Tax** (`tax`), which decides how accounting reports count
     it.
@@ -290,18 +312,32 @@
   - **Phase 2 (implemented, spec 004):** Mobile checkout and edit `applied_fees` now carry each fee's
     `fee_support_id` (BR-FEE-004). The integration check of report placement (SC-006) and the device checks are
     pending.
-- **Roles:** All staff roles (routes under `staff`, `routes/api.php` L506–509). Server `update` has no record-ownership check (KL-PRICE-011).
+- **Roles (spec 007, BR-FEE-006):** every staff role reads the list, filters, detail and CSV. Only `company_admin`
+  sees New, the empty-state create action, the Pricing hub "Create Fee Support" link, Edit, Delete and the status
+  switch; other roles see "Only company admins can add or change fees." The create/edit route shows a blocked screen
+  for them. The Backend (`2cb5913`) refuses fee mutations from other roles with 403 but also accepts `admin`
+  (KL-PRICE-014). Record ownership: resolved by Backend `2cb5913`, pending runtime check (KL-PRICE-011).
+- **Session ownership (F2, D2):** every fee mutation, delete confirmation and open form belongs to the session that
+  started it (`feeMutationOwner.ts`; counters in `src/lib/sessionEpochs.ts`, advanced by `session.ts` and
+  `terminalStore.ts`). A lock, unlock (even by the same employee), sign-out or account switch closes the form and
+  discards its input; a late reply only marks the list for reload; the list reloads on a new session or unlock.
+  The detail sheet reads with the opening session's token, ignores late replies, and clears and closes on any lock
+  or session change. List rows remember the session that loaded them (`useFeeSupports` `rowsOwner`); until they are
+  reloaded in the current session they are read-only.
+- **Unknown outcomes:** a transport failure, timeout or 5xx on create, edit, status switch or delete is never shown
+  as a failure or retried; the list reloads and the user is asked to check it before trying again
+  (`feeReplyOutcome`).
 - **Location scoping:** List keeps company-wide fees plus the active location's.
 - **Main workflows & operations:** `GET /api/fee-supports?per_page=100` (one page, sorted newest first client-side), toggle, delete, `GET /api/fee-supports/{id}`, `POST` / `PUT`.
 - **Data sources:** `useFeeSupports`; `src/services/feeSupportService.ts`.
-- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-FEE-003, BR-FEE-004, BR-PRICE-006.
-- **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/fee-supports/FeeSupports.tsx` — **Partial**: web sends `company_id` (falls back to `1` when the user has none); mobile never sends it (KL-PRICE-003).
+- **Validation & business rules:** BR-FEE-001, BR-FEE-002, BR-FEE-003, BR-FEE-004, BR-FEE-005, BR-FEE-006, BR-PRICE-006.
+- **Web Admin counterpart:** `zappoint@1857a4d:src/pages/admin/fee-supports/FeeSupports.tsx` — **Matches** for the deposit control, locks, copy and role gate. Mobile differs deliberately: Yes needs server evidence on create, an unresolved record is read-only (D1), and forms close on any session change (D2). Web still sends `company_id`; servers from `2cb5913` derive it (KL-PRICE-003).
 - **Shared components & utilities:** `FeeSupportFiltersSheet`, `FeeSupportDetailSheet`, `FeeSupportTable`, `ViewToggle`.
 - **Loading / empty / error / refresh:** As Special Pricing.
 - **Platform-specific behaviour:** No `KeyboardAvoidingView` on the create screen (KL-PRICE-005).
-- **Tests:** `feeChargeType.test.ts` (charge type display mapping, choices, and the create and edit payload decision); `combineFreshPricing.test.ts` covers how a fee total is combined. Screen wiring is Source-verified only; device verification of the charge type is pending.
-- **Known limitations:** KL-PRICE-003, KL-PRICE-004, KL-PRICE-005, KL-PRICE-011 (security), KL-PRICE-012 (Backend accepts any integer `fee_support_id`), KL-PRICE-013 (edit form savable after a failed load).
-- **Source references:** `fee-support.tsx`; `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`); `zapzone-backend@ae877e2:app/Http/Controllers/Api/FeeSupportController.php` (`store`, `update`, `getForEntity`).
+- **Tests:** `feeChargeType.test.ts` (charge type display mapping, choices, and the create and edit payload decision); `combineFreshPricing.test.ts` covers how a fee total is combined. Spec 007: `depositFee.test.ts` (four-state flag, evidence, support, edit kinds, payload, save confirmation C1–C13, unknown outcomes), `depositFeeForm.test.ts` (FF1–FF17), `feePermissions.test.ts`, `feeMutationOwner.test.ts` (O1–O9, reply outcomes), `feeDetailLoader.test.ts` (detail sheet), `sessionEpochs.test.ts` (L1–L7), `sessionEpochWiring.test.ts`, `sessionLifecycle.test.ts` (real session and terminal stores). Screen wiring is Source-verified only; device verification is pending.
+- **Known limitations:** KL-PRICE-003 (servers older than `2cb5913`), KL-PRICE-004, KL-PRICE-005, KL-PRICE-011 (security; pending runtime check), KL-PRICE-012 (Backend accepts any integer `fee_support_id`), KL-PRICE-014 to KL-PRICE-020 (spec 007). KL-PRICE-013 is resolved: an edit is not savable until its record loads.
+- **Source references:** `fee-support.tsx`; `create-fee-support.tsx` (`submit`); `feeSupportService.ts` (`FeeSupportInput`, `fetchDepositProbeRows`); `src/lib/pricing/depositFee.ts`, `depositFeeForm.ts`, `feePermissions.ts`, `feeMutationOwner.ts`, `feeSessionReader.ts`; `zapzone-backend@2cb5913:app/Http/Controllers/Api/FeeSupportController.php` (`store`, `update`, `getForEntity`).
 
 ---
 
@@ -366,11 +402,20 @@ Full entries live in [Known limitations](../KNOWN_LIMITATIONS.md). One-line summ
 | KL-PKG-025 | Party invitations need Backend `2bbd0fa` + migration; a matching reply doesn't prove storage |
 | KL-PRICE-001 | Special pricing create omits required `company_id` |
 | KL-PRICE-002 | No one-time date or monthly day picker for special pricing |
-| KL-PRICE-003 | Fee support create omits required `company_id` |
+| KL-PRICE-003 | Fee support create omits `company_id` — resolved for servers ≥ `2cb5913` (derived server-side) |
 | KL-PRICE-004 | Special pricing / fee lists load only the first 100 rows |
 | KL-PRICE-005 | Pricing forms and bottom sheets lack keyboard avoidance (iOS) |
 | KL-PRICE-006 | No bulk delete for special pricing |
 | KL-PRICE-007 | Server enforcement of staff-side charged totals not assessed |
 | KL-PRICE-008 | Special-pricing cache key not user-scoped |
 | KL-PRICE-010 | Security: special pricing writes not tenant-scoped |
-| KL-PRICE-011 | Security: fee support writes not tenant-scoped |
+| KL-PRICE-011 | Security: fee support writes not tenant-scoped — resolved by Backend `2cb5913`, pending runtime check (I3) |
+| KL-PRICE-012 | Backend accepts any integer `fee_support_id` |
+| KL-PRICE-013 | Fee edit form savable after a failed load — resolved (spec 007 FR-010) |
+| KL-PRICE-014 | `admin` role read-only on Mobile and Web, but allowed by the Backend |
+| KL-PRICE-015 | "Add on deposit" Yes unavailable on create for a company with no fee supports |
+| KL-PRICE-016 | Backend `2cb5913` rollback is destructive (deposit fees, `booking_fee_lines`, venue rates) |
+| KL-PRICE-017 | Deposit fees skip bookings without a package; same-name+percent deposit fees count once (Backend) |
+| KL-PRICE-018 | Order-fee amounts have no client rule on Mobile (pre-existing) |
+| KL-PRICE-019 | A fee whose deposit setting can't be confirmed is read-only on Mobile (D1) |
+| KL-PRICE-020 | A lock, unlock or session change closes an open fee form and discards its input (F2, D2) |
