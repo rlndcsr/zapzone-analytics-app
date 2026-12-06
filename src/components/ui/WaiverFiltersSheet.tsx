@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from "react-native";
 
 import { PressableScale } from "./motion/PressableScale";
 
+import { SUBMITTED_DATE_NOTE } from "../../lib/waivers/recordsExport";
 import { SOURCE_LABELS } from "../../services/waiversService";
 import { BottomSheet } from "./BottomSheet";
 import { formatShortDate } from "./DateRangeSheet";
@@ -223,6 +224,11 @@ export function WaiverFiltersSheet({
               onPress={onOpenSubmittedRange}
               onClear={() => set({ submittedStart: "", submittedEnd: "" })}
             />
+            {/* Web 67c6cfb explains this filter's reach. On Mobile it narrows
+                only the loaded page (KL-WAIVER-001), whatever the period. */}
+            <Text className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
+              {SUBMITTED_DATE_NOTE}
+            </Text>
           </View>
 
           {/* Footer: Clear Filters (secondary) + Done (primary) */}

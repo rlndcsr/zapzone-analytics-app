@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useColorScheme } from "nativewind";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Pressable,
@@ -61,6 +61,20 @@ import { useWaiverSettings } from "../../lib/hooks/useWaiverSettings";
 import { apiUrl } from "../../lib/api";
 import { formatDateET, venueDateKey } from "../../lib/date/venueTime";
 import { getCurrentUser, getToken } from "../../lib/session";
+import { venueTodayKey } from "../../lib/dashboard/dashboardTimeframe";
+import { isOwnerCurrent } from "../../lib/pricing/feeMutationOwner";
+import { captureOwner, readSessionView } from "../../lib/pricing/feeSessionReader";
+import {
+  buildWaiverCsv,
+  createExportGate,
+  dedupeById,
+  EXPORT_REFUSALS,
+  exportReadiness,
+  runWaiverExport,
+  waiverExportFilename,
+  type WaiverCsvCell,
+} from "../../lib/waivers/recordsExport";
+import { sessionStamp } from "../../lib/waivers/recordsLoad";
 import { isEscapeRoomTemplate, standardTemplatesOnly } from "../../lib/waivers/templateDisplay";
 import { canDeleteWaivers } from "../../lib/waivers/waiverDeletion";
 import {
@@ -281,7 +295,7 @@ const Waivers = () => {
     ],
   );
 
-  const { waivers, total, lastPage, loading, error, refetch } = useWaivers({
+  const { waivers, total, lastPage, loading, error, refetch, reload, snapshot } = useWaivers({
     filters: searchFilters,
     page,
     perPage,
@@ -418,55 +432,132 @@ const Waivers = () => {
     setTimeout(() => setShowFilters(true), 280);
   }, []);
 
+  // Everything that decides which rows Export would write: the server request
+  // (period, status, search, source, marketing, page, page size), the client-side
+  // filters and the workspace location. An export in progress is cancelled if
+  // this changes before the file is shared (spec F1).
+  const selectionKey = JSON.stringify({
+    scope: snapshot.scope,
+    filters,
+    location: activeLocation.id,
+  });
+  const selectionRef = useRef(selectionKey);
+  useEffect(() => {
+    selectionRef.current = selectionKey;
+  }, [selectionKey]);
+  // One export at a time — a second tap can't start another file or share sheet.
+  const [exportGate] = useState(createExportGate);
+
   const exportCsv = useCallback(async () => {
-    if (displayed.length === 0) {
-      Alert.alert("Nothing to export", "There are no waivers to export.");
+    if (exportGate.isBusy()) return;
+    // Locked or signed out: nothing may start.
+    const owner = captureOwner();
+    if (!owner) return;
+
+    const today = venueTodayKey();
+    const readiness = exportReadiness({
+      loading,
+      failed: snapshot.failed,
+      settledScope: snapshot.settledScope,
+      settledSession: snapshot.settledSession,
+      settledDay: snapshot.settledDay,
+      currentScope: snapshot.scope,
+      currentSession: sessionStamp(owner),
+      period: dateFilter,
+      today,
+      displayedCount: displayed.length,
+    });
+    if (readiness !== "ready") {
+      const refusal = EXPORT_REFUSALS[readiness];
+      Alert.alert(refusal.title, refusal.message);
+      // Earlier day or session: reload; the user taps Export again (D4).
+      if (refusal.reload) void reload();
       return;
     }
+
+    // Frozen at the tap: the rows, the selection they belong to and the file name.
+    const selectionAtTap = selectionKey;
+    const cells: WaiverCsvCell[][] = dedupeById(displayed).map((w) => [
+      w.id, w.adultName, w.adultEmail, w.adultPhone,
+      w.templateTitle, w.locationName,
+      SOURCE_LABELS[w.source] ?? w.source, w.minorsCount,
+      w.marketingConsentStatus, formatDate(w.selectedDate),
+      w.submittedAt ? formatDateET(w.submittedAt, { month: "short" }) : "", w.status,
+    ]);
+    const filename = waiverExportFilename(dateFilter, today, customFrom, customTo);
+    const sessionStill = () => isOwnerCurrent(owner, readSessionView());
+
+    if (!exportGate.tryEnter()) return;
     setExporting(true);
     try {
       const FileSystem = await import("expo-file-system/legacy");
       const Sharing = await import("expo-sharing");
-      const header = [
-        "ID", "Name", "Email", "Phone", "Template", "Location",
-        "Source", "Minors", "Marketing", "Date", "Submitted", "Status",
-      ];
-      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const lines = displayed.map((w) =>
-        [
-          w.id, w.adultName, w.adultEmail, w.adultPhone,
-          w.templateTitle, w.locationName,
-          SOURCE_LABELS[w.source] ?? w.source, w.minorsCount,
-          w.marketingConsentStatus, formatDate(w.selectedDate),
-          w.submittedAt ? formatDateET(w.submittedAt, { month: "short" }) : "", w.status,
-        ]
-          .map(esc)
-          .join(","),
-      );
-      const csv = [header.map(esc).join(","), ...lines].join("\n");
-      const date = new Date().toISOString().split("T")[0];
-      const uri = `${FileSystem.cacheDirectory}waivers-export-${date}.csv`;
-      await FileSystem.writeAsStringAsync(uri, csv, {
-        encoding: FileSystem.EncodingType.UTF8,
+      // A folder of its own, emptied before each export, so old waiver files
+      // don't pile up in the cache.
+      const dir = `${FileSystem.cacheDirectory}waiver-exports/`;
+      const outcome = await runWaiverExport({
+        check: () =>
+          !sessionStill()
+            ? "session"
+            : selectionRef.current !== selectionAtTap
+              ? "selection"
+              : "ok",
+        buildCsv: () => buildWaiverCsv(cells),
+        clearPrevious: () => FileSystem.deleteAsync(dir, { idempotent: true }),
+        write: async (csv) => {
+          await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+          const uri = `${dir}${filename}`;
+          await FileSystem.writeAsStringAsync(uri, csv, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
+          return uri;
+        },
+        remove: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
+        isSharingAvailable: () => Sharing.isAvailableAsync(),
+        share: (uri) =>
+          Sharing.shareAsync(uri, {
+            mimeType: "text/csv",
+            dialogTitle: "Export Waivers",
+            UTI: "public.comma-separated-values-text",
+          }),
       });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: "text/csv",
-          dialogTitle: "Export Waivers",
-          UTI: "public.comma-separated-values-text",
-        });
-      } else {
+      // A session that has ended hears nothing back (spec F3).
+      if (!sessionStill()) return;
+      if (outcome.kind === "unavailable") {
         Alert.alert("Sharing unavailable", "Sharing isn't available on this device.");
+      } else if (outcome.kind === "cancelled" && outcome.reason === "selection") {
+        Alert.alert(
+          "Export cancelled",
+          "The list changed before the file was ready. Tap Export again to export what's on screen now.",
+        );
+      } else if (outcome.kind === "failed") {
+        Alert.alert(
+          "Export failed",
+          outcome.error instanceof Error ? outcome.error.message : "Could not export.",
+        );
       }
     } catch (err) {
-      Alert.alert(
-        "Export failed",
-        err instanceof Error ? err.message : "Could not export.",
-      );
+      if (sessionStill()) {
+        Alert.alert(
+          "Export failed",
+          err instanceof Error ? err.message : "Could not export.",
+        );
+      }
     } finally {
+      exportGate.leave();
       setExporting(false);
     }
-  }, [displayed]);
+  }, [
+    exportGate,
+    loading,
+    snapshot,
+    dateFilter,
+    displayed,
+    selectionKey,
+    customFrom,
+    customTo,
+    reload,
+  ]);
 
   // Inline table row actions — mirror the web Records "Actions" cell.
   const handleCheckIn = useCallback(

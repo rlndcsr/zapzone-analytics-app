@@ -9,7 +9,17 @@ import {
   type WaiverSearchFilters,
   type WaiverStatus,
 } from "../../services/waiversService";
-import { getCurrentUser, getToken } from "../session";
+import { isOwnerCurrent } from "../pricing/feeMutationOwner";
+import { captureOwner, readSessionView } from "../pricing/feeSessionReader";
+import { getToken } from "../session";
+import {
+  clearWaiverPageCache,
+  createWaiverListController,
+  createWaiverPageCache,
+  initialWaiverListState,
+  waiverScopeKey,
+  type WaiverListState,
+} from "../waivers/recordsLoad";
 
 /*
  * Waiver Records data hook. Unlike useBookings (which loads everything and
@@ -19,25 +29,20 @@ import { getCurrentUser, getToken } from "../session";
  */
 
 /*
- * Paint from cache (the web's WaiverCacheService). Each filter + page combination
- * is its own entry — "today, completed" is not a subset of "all time, pending" —
- * so the desk coming back to a page sees its rows at once instead of a spinner,
- * and the network only replaces them. Keyed by the signed-in user too, so a
- * switched account never paints the last one's records.
+ * Paint from cache (the web's WaiverCacheService). Each request — filters, page
+ * and page size — is its own entry, so the desk coming back to a page sees its
+ * rows at once and the network only replaces them. Entries are filed under the
+ * session that loaded them (spec 007 epochs, user, company) and, for Today and
+ * Last 24 Hours, the Michigan day; an older reply never replaces a newer one.
+ * The rules live in lib/waivers/recordsLoad.ts.
  */
-type CachedPage = {
-  fetchedAt: number;
-  waivers: Waiver[];
-  total: number;
-  lastPage: number;
-};
-const pageCache = new Map<string, CachedPage>();
-/** Waivers are signed continuously at the desk, so this window is deliberately short. */
-const CACHE_TTL_MS = 60 * 1000;
+const pageCache = createWaiverPageCache<Waiver>();
+let requestSeq = 0;
+const nextSeq = () => ++requestSeq;
 
 /** Signing, checking in or deleting a waiver invalidates every cached page at once. */
 export function clearWaiverCache(): void {
-  pageCache.clear();
+  clearWaiverPageCache(pageCache);
 }
 
 // Set after a mutation (assign / delete) so the list refetches on next focus.
@@ -63,85 +68,70 @@ type UseWaiversParams = {
 };
 
 export function useWaivers({ filters, page, perPage = 5 }: UseWaiversParams) {
-  const [waivers, setWaivers] = useState<Waiver[]>([]);
-  const [total, setTotal] = useState(0);
-  const [lastPage, setLastPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<WaiverListState<Waiver>>(initialWaiverListState);
 
-  const requestIdRef = useRef(0);
-  // Serialize the inputs so the effect only refires on a real change.
-  const key = JSON.stringify({ filters, page, perPage });
+  // One controller per mounted list: only its latest load may touch this state,
+  // and a reply from an ended session touches neither the state nor the cache.
+  const [controller] = useState(() =>
+    createWaiverListController<WaiverSearchFilters, Waiver>({
+      cache: pageCache,
+      fetchPage: (req, owner) =>
+        fetchWaivers(owner.token, req.filters, req.page, req.perPage),
+      hasToken: () => !!getToken(),
+      captureOwner,
+      isOwnerCurrent: (owner) => isOwnerCurrent(owner, readSessionView()),
+      apply: (patch) => setState((prev) => ({ ...prev, ...patch })),
+      nextSeq,
+      onError: (err) => console.error("Waivers error:", err),
+    }),
+  );
+
+  // Serialize the inputs so the effect only refires on a real change. This is
+  // also the scope key the rows on screen are matched against (spec F1).
+  const key = waiverScopeKey({ filters, page, perPage });
 
   /**
    * `force` is a refresh of rows already on screen (pull-to-refresh, or a
    * mutation on this screen): it always asks the network, and never drops the
-   * list into a spinner while it does.
+   * list into a spinner while it does. `showLoading` forces with the spinner —
+   * the export's reload of a list fetched on an earlier day or session.
    */
-  const sync = useCallback(async (force = false) => {
-    const requestId = ++requestIdRef.current;
-    const isCurrent = () => requestId === requestIdRef.current;
-
-    const token = getToken();
-    if (!token) {
-      setError("Not authenticated");
-      setLoading(false);
-      return;
-    }
-
-    const cacheKey = `${getCurrentUser()?.id ?? "anon"}|${key}`;
-    const cached = pageCache.get(cacheKey);
-
-    if (!force && cached) {
-      setWaivers(cached.waivers);
-      setTotal(cached.total);
-      setLastPage(cached.lastPage);
-      setError(null);
-      setLoading(false);
-      // Fresh enough: nothing to replace it with.
-      if (Date.now() - cached.fetchedAt < CACHE_TTL_MS) return;
-    } else if (!force) {
-      setLoading(true);
-    }
-
-    try {
-      const res = await fetchWaivers(token, filters, page, perPage);
-      pageCache.set(cacheKey, {
-        fetchedAt: Date.now(),
-        waivers: res.waivers,
-        total: res.total,
-        lastPage: res.lastPage,
-      });
-      if (isCurrent()) {
-        setWaivers(res.waivers);
-        setTotal(res.total);
-        setLastPage(res.lastPage);
-        setError(null);
-      }
-    } catch (err) {
-      console.error("Waivers error:", err);
-      // Rows already painted stay up; only a screen with nothing to show says so.
-      if (isCurrent() && !cached) {
-        setError(err instanceof Error ? err.message : "Failed to load waivers");
-        setWaivers([]);
-      }
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
+  const sync = useCallback(
+    (opts?: { force?: boolean; showLoading?: boolean }) =>
+      controller.load({ filters, page, perPage }, opts),
     // key captures filters/page/perPage; eslint can't see through JSON.stringify.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+    [key, controller],
+  );
 
   useEffect(() => {
     void sync();
-    return () => {
-      requestIdRef.current++;
-    };
-  }, [sync]);
+    return () => controller.invalidate();
+  }, [sync, controller]);
 
-  const refetch = useCallback(() => sync(true), [sync]);
+  const refetch = useCallback(() => sync({ force: true }), [sync]);
+  const reload = useCallback(
+    () => sync({ force: true, showLoading: true }),
+    [sync],
+  );
 
-  return { waivers, total, lastPage, loading, error, refetch };
+  return {
+    waivers: state.waivers,
+    total: state.total,
+    lastPage: state.lastPage,
+    loading: state.loading,
+    error: state.error,
+    refetch,
+    reload,
+    /** Which snapshot the rows are, for the export's readiness check. */
+    snapshot: {
+      scope: key,
+      failed: state.failed,
+      settledScope: state.settledScope,
+      settledSession: state.settledSession,
+      settledDay: state.settledDay,
+    },
+  };
 }
 
 const COUNT_STATUSES: WaiverStatus[] = ["completed", "pending", "expired"];

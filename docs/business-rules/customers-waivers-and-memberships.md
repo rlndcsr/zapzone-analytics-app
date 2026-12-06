@@ -110,7 +110,7 @@
 - **Workflow:** Waiver Records.
 - **Enforcement layer:** Backend (server-enforced default); Mobile client logic
 - **Evidence:** `src/app/waivers/waivers.tsx` (`STATUS_OPTIONS`, `resetAll`); `WaiverController::index` L113–153.
-- **Exceptions:** Check-in, template, location and submitted-range filters are applied client-side to the current page only (KL-WAIVER-001).
+- **Exceptions:** Check-in, template, location and submitted-range filters are applied client-side to the current page only (KL-WAIVER-001). Since 2026-12-06 the Filters sheet says so under Submitted Date: "Submitted date only filters the records on the current page within the selected period. It does not search other pages." (It says "selected period" because rolling periods are signing-time windows.)
 - **Verification:** Source-verified; visit-period mapping Test-backed (`src/lib/waivers/visitPeriod.test.ts`)
 - **Open questions:** None
 
@@ -124,12 +124,22 @@
 - **Open questions:** Should the backend honour `admin_delete_enabled`? (KL-WAIVER-003)
 
 ### BR-WAIVER-003 — Print and export permission
-- **Rule:** Server print (PDF) and server export are allowed for company_admin/admin, and for location_manager only when `manager_print_export_enabled`. Mobile mirrors this for Print. Mobile's Export CSV is generated on the device from the displayed rows and is shown to every role.
+- **Rule:** Server print (PDF) and server export are allowed for company_admin/admin, and for location_manager only when `manager_print_export_enabled`. Mobile mirrors this for Print. Mobile's Export CSV is generated on the device and is shown to every role.
+  - **What it holds** (Web `67c6cfb` parity, 2026-12-06): exactly the **settled current page** for the selected period, status, search, source, marketing, page and page size, after the client-side filters and workspace location (current page only: KL-WAIVER-014). Rows are deduplicated by waiver id (first occurrence, order kept).
+  - **When it is refused:**
+    - while the list is loading, or the rows on screen belong to another scope;
+    - after a failed load, with its own message (not "nothing to export");
+    - for an empty successful result ("Nothing to export");
+    - for Today / Last 24 Hours / 7 Days / 30 Days fetched on an earlier Michigan day: the list reloads and the user taps Export again. There is no automatic resume, and a failed reload stays ineligible (rolling freshness: KL-WAIVER-015);
+    - for rows loaded under an ended session (lock, unlock, sign-in): it reloads in the same way.
+  - **Stopping safely:** the spec 007 owner is checked at the tap, before the CSV is built, after the file is written and immediately before the share sheet. A session or selection change stops the export, deletes the file and suppresses stale alerts. One export runs at a time.
+  - **File:** `waivers-<today|last_24h|last_7d|last_30d|all|FROM_to_TO>-<Michigan date>.csv`, written to `cacheDirectory/waiver-exports/`. That folder is emptied before each export and on abandon.
+  - **Cells:** quoting is unchanged. Text cells get a leading apostrophe when formula-like (`csvSafeCell`). Only the Phone column passes a whole `^\+\d{7,15}$` value unchanged. Raw text does not stop Excel from dropping a leading `+` or zeros.
 - **Workflow:** Records print / Export CSV, detail sheet print.
-- **Enforcement layer:** Backend (server-enforced for print and `/waivers/export`); Mobile UI-only (print gate); export not enforced
-- **Evidence:** `src/app/waivers/waivers.tsx` (`canPrint`, `exportCsv`, `moreShortcuts`); `WaiverController::print` L679–686, `export` L709–712, `guardPrintExport` L1222–1235. Web: `zappoint@5de9d9e:src/pages/admin/waivers/WaiversSearch.tsx` (`handleExport` L542–563 is also client-side).
-- **Exceptions:** None found.
-- **Verification:** Source-verified
+- **Enforcement layer:** Backend (server-enforced for print and `/waivers/export`); Mobile UI-only (print gate); export not role-enforced; Mobile client logic (readiness, snapshot, session ownership)
+- **Evidence:** `src/app/waivers/waivers.tsx` (`canPrint`, `exportCsv`, `selectionKey`, `moreShortcuts`); `src/lib/waivers/recordsExport.ts` (`exportReadiness`, `runWaiverExport`, `waiverCsvCell`, `waiverExportFilename`); `src/lib/waivers/recordsLoad.ts`; `WaiverController::print` L679–686, `export` L709–712, `guardPrintExport` L1222–1235. Web: `zappoint@67c6cfb:src/pages/admin/waivers/WaiversSearch.tsx` (`handleExport` L565–583, also client-side), `components/admin/table/csv.ts` L7–8.
+- **Exceptions:** Mobile restricts the phone exception to the Phone column (Web applies it to any cell).
+- **Verification:** Source-verified; Test-backed (`src/lib/waivers/recordsExport.test.ts`, `recordsLoad.test.ts`, `recordsWiring.test.ts`). Device check not run.
 - **Open questions:** Should client-side CSV exports respect the print/export permission? (KL-WAIVER-002)
 
 ### BR-WAIVER-004 — Waiver check-in
