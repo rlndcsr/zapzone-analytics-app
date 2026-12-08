@@ -22,10 +22,10 @@ import { VerifyBookingDetails } from "../components/checkin/VerifyBookingDetails
 import {
   VerifyEventTicketDetails,
   VerifyMembershipDetails,
-  VerifyWaiverDetails,
 } from "../components/checkin/VerifyEntityDetails";
 import { VerifyOrderDetails } from "../components/checkin/VerifyOrderDetails";
 import { VerifyTicketDetails } from "../components/checkin/VerifyTicketDetails";
+import { WaiverDetailsModal } from "../components/checkin/WaiverDetailsModal";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { CheckInBookingsTable } from "../components/ui/CheckInBookingsTable";
 import { CheckInWaiversTable } from "../components/ui/CheckInWaiversTable";
@@ -372,8 +372,10 @@ export default function CheckInWaiversScreen() {
   }, [kioskTemplates.length]);
 
   /** True while any record owns the screen — the lists step aside for it. */
+  // A waiver opens as a dialog over the lists (web parity), so it doesn't
+  // take the screen from them.
   const busySurface =
-    entity.surface != null ||
+    (entity.surface != null && entity.surface.kind !== "waiver") ||
     entity.loading ||
     booking.phase === "processing" ||
     booking.phase === "review" ||
@@ -1007,6 +1009,9 @@ export default function CheckInWaiversScreen() {
                   // The day list below must show it too, as the web's onChanged does.
                   if (await booking.checkInWaiver(id)) reloadWaivers();
                 }}
+                onCheckInAllWaivers={async () => {
+                  if (await booking.checkInAllWaivers()) reloadWaivers();
+                }}
                 checkingWaiverId={booking.checkingWaiverId}
                 waiversFailed={booking.waiversFailed}
                 onRetryWaivers={booking.retryWaivers}
@@ -1114,7 +1119,7 @@ export default function CheckInWaiversScreen() {
 
           {/* ---- Entity surfaces ------------------------------------------- */}
 
-          {!!surface && (
+          {!!surface && surface.kind !== "waiver" && (
             <View className="mt-5">
               <Text className="mb-3 text-base font-bold text-gray-900 dark:text-white">
                 {SURFACE_TITLE[surface.kind]}
@@ -1147,9 +1152,6 @@ export default function CheckInWaiversScreen() {
                   waiversFailed={surface.waiversFailed}
                   onRetryWaivers={entity.retryWaivers}
                 />
-              )}
-              {surface.kind === "waiver" && (
-                <VerifyWaiverDetails waiver={surface.waiver} />
               )}
             </View>
           )}
@@ -1946,7 +1948,7 @@ export default function CheckInWaiversScreen() {
       )}
 
       {/* Entity footer — Close / Approve, for everything that isn't a booking */}
-      {!!surface && (
+      {!!surface && surface.kind !== "waiver" && (
         <View
           className="flex-row gap-2.5 border-t border-gray-100 bg-white px-5 pt-3 dark:border-neutral-800 dark:bg-neutral-900"
           style={{ paddingBottom: insets.bottom + 12 + updateNoticeInset }}
@@ -1991,6 +1993,19 @@ export default function CheckInWaiversScreen() {
           )}
         </View>
       )}
+
+      {/* Waiver details — the web Check-In page's waiver dialog */}
+      <WaiverDetailsModal
+        waiver={surface?.kind === "waiver" ? surface.waiver : null}
+        busy={entity.busy}
+        notice={
+          surface?.kind === "waiver" && entity.notice && entity.notice.tone !== "success"
+            ? entity.notice.message
+            : null
+        }
+        onClose={closeEntity}
+        onCheckIn={() => void confirmEntity()}
+      />
 
       {/* Add Payment sheet */}
       <BottomSheet

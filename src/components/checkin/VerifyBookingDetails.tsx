@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import { Link2, ShieldCheck, Tablet, UserCheck, Users } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import React from "react";
 import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
@@ -41,6 +42,57 @@ function fmtDate(raw: string | null | undefined): string {
   const d = new Date(`${raw.substring(0, 10)}T00:00:00`);
   if (Number.isNaN(d.getTime())) return "—";
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
+const PRIMARY = "#0644C7";
+
+const PANEL_SHADOW = {
+  shadowColor: "#000",
+  shadowOpacity: 0.05,
+  shadowRadius: 2,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
+};
+
+/** The web panel's status pills (WaiverConnectionPanel statusStyles). */
+const WAIVER_PILL: Record<string, { label: string; box: string; text: string }> = {
+  completed: {
+    label: "Signed",
+    box: "bg-emerald-50 border-emerald-100 dark:bg-emerald-900/20 dark:border-emerald-900/40",
+    text: "text-emerald-700 dark:text-emerald-300",
+  },
+  pending: {
+    label: "Not signed",
+    box: "bg-amber-50 border-amber-100 dark:bg-amber-900/20 dark:border-amber-900/40",
+    text: "text-amber-700 dark:text-amber-300",
+  },
+  expired: {
+    label: "Expired",
+    box: "bg-gray-50 border-gray-200 dark:bg-neutral-800 dark:border-neutral-700",
+    text: "text-gray-500 dark:text-gray-400",
+  },
+  replaced: {
+    label: "Replaced",
+    box: "bg-gray-50 border-gray-200 dark:bg-neutral-800 dark:border-neutral-700",
+    text: "text-gray-500 dark:text-gray-400",
+  },
+  deleted: {
+    label: "Deleted",
+    box: "bg-red-50 border-red-100 dark:bg-red-900/20 dark:border-red-900/40",
+    text: "text-red-700 dark:text-red-300",
+  },
+};
+
+/** ISO timestamp -> "Dec 8, 12:19 AM" (the web panel's formatDateTime). */
+function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  let hour = d.getHours();
+  const meridian = hour >= 12 ? "PM" : "AM";
+  hour = hour % 12 || 12;
+  const minutes = String(d.getMinutes()).padStart(2, "0");
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hour}:${minutes} ${meridian}`;
 }
 
 function fmtTime(raw: string | null | undefined): string | null {
@@ -186,6 +238,7 @@ export function VerifyBookingDetails({
   detail,
   waivers,
   onCheckInWaiver,
+  onCheckInAllWaivers,
   checkingWaiverId,
   variant = "verify",
   waiversFailed = false,
@@ -194,7 +247,9 @@ export function VerifyBookingDetails({
   detail: BookingDetail;
   waivers: EntityWaivers | null;
   onCheckInWaiver: (waiverId: number) => void;
-  checkingWaiverId: number | null;
+  /** The web panel's "Check In All (n)", offered when more than one is waiting. */
+  onCheckInAllWaivers?: () => void;
+  checkingWaiverId: number | "all" | null;
   /** The waiver lookup failed — shown as unknown, never as "none connected". */
   waiversFailed?: boolean;
   onRetryWaivers?: () => Promise<unknown> | void;
@@ -222,6 +277,8 @@ export function VerifyBookingDetails({
   const card = cardFromPayments(detail.payments);
 
   const [launchingKiosk, setLaunchingKiosk] = React.useState(false);
+  const checkableCount =
+    waivers?.waivers.filter((w) => w.status === "completed" && !w.checkedIn).length ?? 0;
 
   const openKiosk = async () => {
     setLaunchingKiosk(true);
@@ -304,162 +361,180 @@ export function VerifyBookingDetails({
         </>
       )}
 
-      {/* Waivers */}
+      {/* Waivers — the web's WaiverConnectionPanel, row for row */}
       {waivers && (
-        <View className="mt-4 rounded-2xl border border-gray-100 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-          <View className="flex-row items-center justify-between">
+        <View
+          className="mt-4 rounded-xl border border-gray-100 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+          style={PANEL_SHADOW}
+        >
+          <View className="mb-2 flex-row flex-wrap items-center justify-between gap-2">
             <View className="flex-row items-center gap-2">
-              <Feather name="shield" size={16} color="#0644C7" />
-              <Text className="text-base font-bold text-gray-900 dark:text-white">
-                Waivers
-              </Text>
+              <ShieldCheck size={16} color={PRIMARY} />
+              <Text className="text-sm font-bold text-gray-900 dark:text-white">Waivers</Text>
             </View>
-            <View className="flex-row items-center gap-3">
+            <View className="flex-row flex-wrap items-center gap-2">
               {/* Kiosk — opens a prefilled session (Already Completed / form). */}
               <Pressable
                 onPress={openKiosk}
                 disabled={launchingKiosk}
                 hitSlop={6}
-                className="flex-row items-center gap-1 active:opacity-70"
+                className="flex-row items-center gap-1 rounded px-2 py-1 active:bg-blue-50"
                 style={launchingKiosk ? { opacity: 0.5 } : undefined}
                 accessibilityRole="button"
                 accessibilityLabel="Open waiver kiosk"
               >
-                {launchingKiosk ? (
-                  <ActivityIndicator size="small" color="#0644C7" />
-                ) : (
-                  <Feather name="monitor" size={12} color="#0644C7" />
-                )}
-                <Text className="text-xs font-semibold text-[#0644C7] dark:text-blue-300">
-                  Kiosk
+                <Tablet size={12} color={PRIMARY} />
+                <Text className="text-[11px] font-semibold text-[#0644C7] dark:text-blue-300">
+                  {launchingKiosk
+                    ? "…"
+                    : waivers.summary.total === 0
+                      ? "Prefilled kiosk"
+                      : "Kiosk"}
                 </Text>
               </Pressable>
+              {!!onCheckInAllWaivers && checkableCount > 1 && (
+                <Pressable
+                  onPress={onCheckInAllWaivers}
+                  disabled={checkingWaiverId != null}
+                  className="flex-row items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 active:bg-emerald-700"
+                  style={checkingWaiverId != null ? { opacity: 0.5 } : undefined}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Check in all ${checkableCount} waivers`}
+                >
+                  {checkingWaiverId === "all" ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <UserCheck size={12} color="#FFFFFF" />
+                  )}
+                  <Text className="text-[11px] font-semibold text-white">
+                    Check In All ({checkableCount})
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
 
-          {waivers.waivers.length > 0 && (
-            <View className="mt-2">
-              <WaiverCoverageLine coverage={entityCoverage(waivers)} />
-            </View>
-          )}
-
           {waivers.waivers.length > 0 ? (
-            waivers.waivers.map((w) => {
-              const signed = w.status === "completed";
-              const checking = checkingWaiverId === w.id;
-              return (
-                <View
-                  key={w.id}
-                  className="mt-3 border-t border-gray-100 pt-3 dark:border-neutral-800"
-                >
-                  <View className="flex-row items-start justify-between gap-2">
-                    <View className="flex-1 flex-row flex-wrap items-center gap-1.5">
-                      <Text className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {w.adultName}
-                      </Text>
-                      {/* Signed / Not signed */}
-                      <View
-                        className={`rounded px-2 py-0.5 ${
-                          signed
-                            ? "bg-green-100 dark:bg-green-900/40"
-                            : "bg-amber-100 dark:bg-amber-900/40"
-                        }`}
-                      >
+            <>
+              <View className="mb-3">
+                <WaiverCoverageLine coverage={entityCoverage(waivers)} />
+              </View>
+
+              {waivers.waivers.map((w, i) => {
+                const pill = WAIVER_PILL[w.status] ?? WAIVER_PILL.pending;
+                const checking = checkingWaiverId === w.id;
+                const canCheckIn = w.status === "completed" && !w.checkedIn;
+                const signedAt = fmtDateTime(w.submittedAt);
+                const checkedAt = fmtDateTime(w.checkedInAt);
+                return (
+                  <View
+                    key={w.id}
+                    className={`flex-row items-start justify-between gap-3 py-2.5 ${
+                      i > 0 ? "border-t border-gray-50 dark:border-neutral-800" : ""
+                    }`}
+                  >
+                    <View className="flex-1">
+                      <View className="flex-row flex-wrap items-center gap-2">
                         <Text
-                          className={`text-[10px] font-semibold ${
-                            signed
-                              ? "text-green-700 dark:text-green-300"
-                              : "text-amber-700 dark:text-amber-300"
-                          }`}
+                          className="text-sm font-medium text-gray-900 dark:text-white"
+                          numberOfLines={1}
                         >
-                          {signed ? "Signed" : "Not signed"}
+                          {w.displayName || w.adultName}
                         </Text>
-                      </View>
-                      {peopleOnForm(w) > 1 && (
-                        <View className="rounded bg-gray-100 px-2 py-0.5 dark:bg-neutral-800">
-                          <Text className="text-[10px] font-semibold text-gray-700 dark:text-gray-300">
-                            {countLabel(peopleOnForm(w), "participant", "participants")}
+                        <View className={`rounded-full border px-1.5 py-0.5 ${pill.box}`}>
+                          <Text className={`text-[10px] font-semibold ${pill.text}`}>
+                            {pill.label}
                           </Text>
                         </View>
-                      )}
-                      {/* Checked in / Not checked in */}
-                      <View
-                        className={`rounded px-2 py-0.5 ${
-                          w.checkedIn
-                            ? "bg-green-100 dark:bg-green-900/40"
-                            : "bg-gray-100 dark:bg-neutral-800"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[10px] font-semibold ${
-                            w.checkedIn
-                              ? "text-green-700 dark:text-green-300"
-                              : "text-gray-500 dark:text-gray-400"
-                          }`}
-                        >
-                          {w.checkedIn ? "Checked In" : "Not Checked In"}
-                        </Text>
+                        {peopleOnForm(w) > 1 && (
+                          <View className="flex-row items-center gap-0.5 rounded-full border border-gray-200 bg-gray-50 px-1.5 py-0.5 dark:border-neutral-700 dark:bg-neutral-800">
+                            <Users size={10} color="#374151" />
+                            <Text className="text-[10px] font-semibold text-gray-700 dark:text-gray-300">
+                              {countLabel(peopleOnForm(w), "participant", "participants")}
+                            </Text>
+                          </View>
+                        )}
+                        {w.checkedIn ? (
+                          <View className="flex-row items-center gap-0.5 rounded-full border border-emerald-100 bg-emerald-50 px-1.5 py-0.5 dark:border-emerald-900/40 dark:bg-emerald-900/20">
+                            <UserCheck size={10} color="#047857" />
+                            <Text className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Checked In
+                            </Text>
+                          </View>
+                        ) : (
+                          <View className="rounded-full border border-gray-200 bg-gray-50 px-1.5 py-0.5 dark:border-neutral-700 dark:bg-neutral-800">
+                            <Text className="text-[10px] font-semibold text-gray-400">
+                              Not Checked In
+                            </Text>
+                          </View>
+                        )}
                       </View>
+                      <Text className="mt-0.5 text-[11px] text-gray-400 dark:text-gray-500">
+                        {w.template ? `${w.template} · ` : ""}
+                        {w.selectedDate ? fmtDate(w.selectedDate) : ""}
+                        {w.minors.length > 0
+                          ? ` · ${w.status === "completed" ? "Minors covered by this waiver" : "Minors"}: ${w.minors.join(", ")}`
+                          : ""}
+                        {signedAt ? ` · Signed ${signedAt}` : ""}
+                        {checkedAt ? ` · Checked in ${checkedAt}` : ""}
+                      </Text>
                     </View>
 
-                    {/* Copy link — only pending waivers still have one. */}
-                    {!!w.signingUrl && (
-                      <Pressable
-                        onPress={() => copyLink(w)}
-                        hitSlop={6}
-                        className="flex-row items-center gap-1 active:opacity-70"
-                        accessibilityRole="button"
-                        accessibilityLabel="Copy waiver link"
-                      >
-                        <Feather name="link" size={12} color="#0644C7" />
-                        <Text className="text-xs font-semibold text-[#0644C7] dark:text-blue-300">
-                          Copy link
-                        </Text>
-                      </Pressable>
-                    )}
+                    <View className="flex-row items-center gap-1">
+                      {/* Copy link — only pending waivers still have one. */}
+                      {w.status === "pending" && !!w.signingUrl && (
+                        <Pressable
+                          onPress={() => copyLink(w)}
+                          hitSlop={6}
+                          className="flex-row items-center gap-1 rounded px-2 py-1 active:bg-blue-50"
+                          accessibilityRole="button"
+                          accessibilityLabel="Copy waiver link"
+                        >
+                          <Link2 size={12} color={PRIMARY} />
+                          <Text className="text-[11px] font-semibold text-[#0644C7] dark:text-blue-300">
+                            Copy link
+                          </Text>
+                        </Pressable>
+                      )}
+                      {canCheckIn && (
+                        <Pressable
+                          onPress={() => onCheckInWaiver(w.id)}
+                          disabled={checkingWaiverId != null}
+                          className="flex-row items-center gap-1 rounded-lg border border-emerald-100 bg-emerald-50 px-2 py-1 active:bg-emerald-100 dark:border-emerald-900/40 dark:bg-emerald-900/20"
+                          style={checkingWaiverId != null ? { opacity: 0.5 } : undefined}
+                          accessibilityRole="button"
+                          accessibilityLabel="Check in this waiver"
+                        >
+                          {checking ? (
+                            <ActivityIndicator size="small" color="#047857" />
+                          ) : (
+                            <UserCheck size={12} color="#047857" />
+                          )}
+                          <Text className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            Check In
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
                   </View>
-
-                  {!!w.template && (
-                    <Text className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                      {w.template}
-                      {w.selectedDate ? ` · ${fmtDate(w.selectedDate)}` : ""}
-                    </Text>
-                  )}
-
-                  {/* Per-waiver actions: Check in (hidden once checked in) */}
-                  {!w.checkedIn && (
-                    <View className="mt-2 flex-row">
-                      <Pressable
-                        onPress={() => onCheckInWaiver(w.id)}
-                        disabled={checking}
-                        className={`flex-row items-center gap-1.5 rounded-full bg-[#0644C7] px-3 py-1.5 active:opacity-90 ${
-                          checking ? "opacity-60" : ""
-                        }`}
-                        accessibilityRole="button"
-                        accessibilityLabel="Check in waiver"
-                      >
-                        <Feather name="user-check" size={12} color="#FFFFFF" />
-                        <Text className="text-xs font-semibold text-white">
-                          {checking ? "Checking in…" : "Check in"}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  )}
-                </View>
-              );
-            })
+                );
+              })}
+            </>
           ) : (
-            <Text className="mt-3 text-xs text-gray-400 dark:text-gray-500">
-              No waivers connected to this booking.
+            <Text className="text-xs text-gray-400 dark:text-gray-500">
+              No waiver connected to this booking.
             </Text>
           )}
         </View>
       )}
       {!waivers && waiversFailed && (
-        <View className="mt-4 rounded-2xl border border-gray-100 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+        <View
+          className="mt-4 rounded-xl border border-gray-100 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+          style={PANEL_SHADOW}
+        >
           <View className="mb-2 flex-row items-center gap-2">
-            <Feather name="shield" size={16} color="#0644C7" />
-            <Text className="text-base font-bold text-gray-900 dark:text-white">
+            <ShieldCheck size={16} color={PRIMARY} />
+            <Text className="text-sm font-bold text-gray-900 dark:text-white">
               Waivers
             </Text>
           </View>

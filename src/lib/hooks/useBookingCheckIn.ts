@@ -18,6 +18,7 @@ import { recordKey, unconfirmedRecordingFor } from "../payments/recordingGuard";
 import { blockedNotice, recordedNote, recordingNotice } from "../payments/recordingOutcome";
 import { confirmDespiteUnconfirmed } from "../payments/unconfirmedPrompt";
 import {
+  checkInAllWaivers as checkInAllWaiversApi,
   checkInWaiver as checkInWaiverApi,
   fetchEntityWaivers,
   type EntityWaivers,
@@ -123,8 +124,11 @@ export type UseBookingCheckIn = {
   busy: boolean;
   /** True while an Add Payment request is in flight. */
   paying: boolean;
-  /** Id of the waiver whose check-in is in flight (null when idle). */
-  checkingWaiverId: number | null;
+  /**
+   * Id of the waiver whose check-in is in flight, "all" while Check In All
+   * runs (null when idle).
+   */
+  checkingWaiverId: number | "all" | null;
   /** How the booking on screen was opened; drives where closing it returns to. */
   origin: CheckInOrigin;
   /**
@@ -144,6 +148,8 @@ export type UseBookingCheckIn = {
   /** Mark a connected waiver's participant as checked in, then refresh. */
   /** Resolves true once the check-in saved. */
   checkInWaiver: (waiverId: number) => Promise<boolean>;
+  /** Check in every signed, not-yet-checked-in waiver on the booking (web's "Check In All"). */
+  checkInAllWaivers: () => Promise<boolean>;
   /** Deny → decline check-in and return to the scanner. */
   deny: () => void;
   cancelReview: () => void;
@@ -168,7 +174,7 @@ export function useBookingCheckIn(): UseBookingCheckIn {
   const [result, setResult] = useState<BookingCheckInResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [checkingWaiverId, setCheckingWaiverId] = useState<number | null>(null);
+  const [checkingWaiverId, setCheckingWaiverId] = useState<number | "all" | null>(null);
   /**
    * How the booking on screen was opened. A scan belongs to the camera, so
    * leaving its review returns to the viewfinder; a booking opened from a list
@@ -485,7 +491,7 @@ export function useBookingCheckIn(): UseBookingCheckIn {
   // Check a connected waiver's participant in, then refresh the waivers list so
   // the "Checked In" badge updates. Resolves true once the check-in itself saved.
   const checkInWaiver = useCallback(
-    async (waiverId: number): Promise<boolean> => {
+    async (waiverId: number | "all"): Promise<boolean> => {
       if (!reviewDetail || checkingWaiverId != null) return false;
       setCheckingWaiverId(waiverId);
       let saved = false;
@@ -495,7 +501,11 @@ export function useBookingCheckIn(): UseBookingCheckIn {
           Alert.alert("Session expired", "Please sign in again.");
           return false;
         }
-        await checkInWaiverApi(token, waiverId);
+        if (waiverId === "all") {
+          await checkInAllWaiversApi(token, "booking", reviewDetail.id);
+        } else {
+          await checkInWaiverApi(token, waiverId);
+        }
         saved = true;
         const requestId = ++waiversRequestRef.current;
         const refreshed = await fetchEntityWaivers(
@@ -511,7 +521,9 @@ export function useBookingCheckIn(): UseBookingCheckIn {
         Alert.alert(
           "Check-in failed",
           apiErr?.message ??
-            "Unable to check in this waiver. Check your connection and try again.",
+            (waiverId === "all"
+              ? "Unable to check in these waivers. Check your connection and try again."
+              : "Unable to check in this waiver. Check your connection and try again."),
         );
       } finally {
         if (mountedRef.current) setCheckingWaiverId(null);
@@ -597,6 +609,7 @@ export function useBookingCheckIn(): UseBookingCheckIn {
     confirm,
     addPayment,
     checkInWaiver,
+    checkInAllWaivers: () => checkInWaiver("all"),
     deny,
     cancelReview,
     reset,
