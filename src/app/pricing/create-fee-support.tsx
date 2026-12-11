@@ -71,6 +71,7 @@ import { fetchPackages } from "../../services/bookingsService";
 import { fetchAttractions } from "../../services/attractionsService";
 import { fetchEvents } from "../../services/eventsService";
 import { fetchMembershipPlans } from "../../services/membershipPlansService";
+import { SelectField } from "../../components/ui/FormControls";
 
 const PRIMARY = "#0644C7";
 
@@ -91,6 +92,9 @@ const ENTITY_NOUN: Record<FeeSupportEntityType, { one: string; many: string }> =
     event: { one: "event", many: "events" },
     membership: { one: "membership plan", many: "membership plans" },
   };
+
+/** The Location dropdown's company-wide choice (saved as `location_id: null`). */
+const COMPANY_WIDE = "all";
 
 /** Web Admin wording for "Add on deposit?" (1857a4d; the Yes hint as of f903085). */
 const DEPOSIT_OPTIONS: { value: boolean; label: string; hint: string }[] = [
@@ -758,54 +762,21 @@ const CreateFeeSupport = () => {
             editable={!readOnly}
           />
 
-          {/* Location */}
+          {/* Location — one dropdown, like the web's select: company-wide or one location. */}
           <Text className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1.5">
             Location
           </Text>
-          <View
-            className={`flex-row flex-wrap gap-2 mb-2 ${readOnly ? "opacity-60" : ""}`}
-            pointerEvents={readOnly ? "none" : "auto"}
-          >
-            <Pressable
-              onPress={() => setLocationId(null)}
-              className={`px-3.5 py-2 rounded-lg border ${
-                locationId === null
-                  ? "bg-[#0644C7] border-[#0644C7]"
-                  : "bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-700"
-              }`}
-            >
-              <Text
-                className={`text-xs font-medium ${
-                  locationId === null
-                    ? "text-white"
-                    : "text-gray-600 dark:text-gray-300"
-                }`}
-              >
-                All Locations (Company-wide)
-              </Text>
-            </Pressable>
-            {locations.map((loc) => {
-              const on = locationId === loc.id;
-              return (
-                <Pressable
-                  key={loc.id}
-                  onPress={() => setLocationId(loc.id)}
-                  className={`px-3.5 py-2 rounded-lg border ${
-                    on
-                      ? "bg-[#0644C7] border-[#0644C7]"
-                      : "bg-white dark:bg-neutral-900 border-gray-200 dark:border-neutral-700"
-                  }`}
-                >
-                  <Text
-                    className={`text-xs font-medium ${
-                      on ? "text-white" : "text-gray-600 dark:text-gray-300"
-                    }`}
-                  >
-                    {loc.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View className="mb-2">
+            <SelectField
+              placeholder="Select a location"
+              value={locationId ?? COMPANY_WIDE}
+              options={[
+                { label: "All Locations (Company-wide)", value: COMPANY_WIDE },
+                ...locations.map((loc) => ({ label: loc.name, value: loc.id })),
+              ]}
+              onSelect={(v) => setLocationId(v === COMPANY_WIDE ? null : Number(v))}
+              disabled={readOnly}
+            />
           </View>
 
           {/* Fee Settings */}

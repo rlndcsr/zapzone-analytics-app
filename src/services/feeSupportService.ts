@@ -190,14 +190,10 @@ export async function fetchFeeSupports({
     { token, signal },
   );
   const items = res?.data?.fee_supports ?? [];
-  // Newest first, like the web table's default sort.
-  return items
-    .map(mapFeeSupport)
-    .sort(
-      (a, b) =>
-        new Date(b.createdAt ?? 0).getTime() -
-        new Date(a.createdAt ?? 0).getTime(),
-    );
+  // Kept in the server's order (fee name A–Z), the order the web table loads.
+  // The list screen applies the web's sort (`sortFeeSupports`): newest created
+  // first by default, and ties keep this order, as they do on the web.
+  return items.map(mapFeeSupport);
 }
 
 /**
@@ -250,6 +246,21 @@ export async function deleteFeeSupport(
   await apiRequest<{ success?: boolean }>(`/api/fee-supports/${id}`, {
     method: "DELETE",
     token,
+  });
+}
+
+/**
+ * POST /api/fee-supports/bulk-delete — removes several fee supports at once (web
+ * `bulkDelete`). The server refuses the whole request if any id is not the company's.
+ */
+export async function bulkDeleteFeeSupports(
+  token: string,
+  ids: number[],
+): Promise<void> {
+  await apiRequest<{ success?: boolean }>("/api/fee-supports/bulk-delete", {
+    method: "POST",
+    token,
+    body: { ids },
   });
 }
 

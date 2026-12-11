@@ -29,7 +29,6 @@ import {
   countActiveFeeSupportFilters,
   type FeeSupportFilterValues,
 } from "../../components/ui/FeeSupportFiltersSheet";
-import { FeeSupportDetailSheet } from "../../components/ui/FeeSupportDetailSheet";
 import { DepositFlagBadge, FeeSupportTable } from "../../components/ui/FeeSupportTable";
 import { HubShortcuts, type HubQuickLink } from "../../components/ui/ModuleHub";
 import { Pagination } from "../../components/ui/Pagination";
@@ -66,6 +65,12 @@ import {
 } from "../../lib/pricing/depositFee";
 import { feeChargeTypeLabel } from "../../lib/pricing/feeChargeType";
 import {
+  isFeeSortKey,
+  nextFeeSort,
+  sortFeeSupports,
+  type FeeSort,
+} from "../../lib/pricing/feeSupportSort";
+import {
   canConfirm,
   feeReplyOutcome,
   isOwnerCurrent,
@@ -80,6 +85,7 @@ import {
 } from "../../lib/session";
 import { useTerminalLocked } from "../../lib/staffTerminal/terminalStore";
 import {
+  bulkDeleteFeeSupports,
   deleteFeeSupport,
   feeSupportLocationLabel,
   toggleFeeSupportStatus,
@@ -392,6 +398,11 @@ const FeeSupport = () => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(5);
+  // Table column sort (web useAdminTable): null is the web default, newest created first.
+  const [sort, setSort] = useState<FeeSort>(null);
+  // Ticked rows on the current table page (company admins only, as on the web).
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   // Presentation layout only — table by default, card view on toggle. Both
   // layouts read the same `paged` slice, so switching never refetches.
   const [viewMode, setViewMode] = useState<ViewMode>("table");
@@ -405,7 +416,6 @@ const FeeSupport = () => {
   );
   const [cols, setCols] = useState<Cols>(DEFAULT_COLS);
   // The fee whose detail sheet is open (null = closed).
-  const [detailRow, setDetailRow] = useState<FeeSupportRow | null>(null);
   const [exporting, setExporting] = useState(false);
   const [locations, setLocations] = useState<LocationOption[]>([]);
 
@@ -453,7 +463,7 @@ const FeeSupport = () => {
     seenSessionRef.current = { sessionEpoch, terminalLocked };
     if (prev.sessionEpoch === sessionEpoch && prev.terminalLocked === terminalLocked) return;
     setBusyId(null);
-    setDetailRow(null);
+    setSelectedIds(new Set());
     if (!terminalLocked) refetch();
   }, [sessionEpoch, terminalLocked, refetch]);
 
@@ -510,7 +520,7 @@ const FeeSupport = () => {
     const min = filters.amountMin.trim() ? Number(filters.amountMin) : null;
     const max = filters.amountMax.trim() ? Number(filters.amountMax) : null;
 
-    return feeSupports.filter((f) => {
+    const rows = feeSupports.filter((f) => {
       if (term && !f.feeName.toLowerCase().includes(term)) return false;
       if (filters.entityType !== "all" && f.entityType !== filters.entityType)
         return false;
@@ -541,7 +551,10 @@ const FeeSupport = () => {
       }
       return true;
     });
-  }, [feeSupports, search, filters]);
+    // In the web table's order — the default or the tapped column — before paging,
+    // so every page, the cards and the CSV follow it.
+    return sortFeeSupports(rows, sort);
+  }, [feeSupports, search, filters, sort]);
 
   const activeFilterCount = countActiveFeeSupportFilters(filters);
 
@@ -574,6 +587,46 @@ const FeeSupport = () => {
   useEffect(() => {
     setPage(1);
   }, [search, perPage, filters]);
+
+  // Selection is scoped to the visible table page: it is cleared whenever the page, its
+  // rows' order or the layout changes, and a row that leaves the page (a delete, a
+  // location switch) leaves the selection, so a bulk delete never touches unseen rows.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [search, filters, perPage, page, sort, viewMode, activeLocation.id]);
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const onPage = new Set(paged.map((r) => r.id));
+      const next = new Set([...prev].filter((id) => onPage.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [paged]);
+  useEffect(() => {
+    if (!canManage) setSelectedIds(new Set());
+  }, [canManage]);
+
+  // Header tap: ascending, then descending, then back to the default order.
+  const onSortPress = useCallback((key: string) => {
+    if (isFeeSortKey(key)) setSort((prev) => nextFeeSort(prev, key));
+  }, []);
+
+  const toggleRow = useCallback((id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  // Header checkbox — select / clear every fee on the current page (web toggleAllCurrentPage).
+  const toggleAllOnPage = useCallback(() => {
+    setSelectedIds((prev) => {
+      const all = paged.length > 0 && paged.every((r) => prev.has(r.id));
+      return all ? new Set() : new Set(paged.map((r) => r.id));
+    });
+  }, [paged]);
 
   const toggleCol = (key: ColKey) =>
     setCols((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -693,20 +746,17 @@ const FeeSupport = () => {
     }
   };
 
-  // Edit is a full-screen form, so any open detail sheet is dismissed first.
+  // Edit is a full-screen form.
   const handleEdit = (row: FeeSupportRow) => {
-    setDetailRow(null);
     router.push({
       pathname: "/pricing/create-fee-support",
       params: { id: String(row.id) },
     });
   };
 
-  // `afterDelete` lets the detail sheet close itself once its fee is gone,
-  // instead of lingering over a row that no longer exists.
   // The confirmation belongs to the session that opened it: pressing Delete after a lock, unlock
   // or account switch sends nothing (spec 007 FR-017, FR-025, F2).
-  const handleDelete = (row: FeeSupportRow, afterDelete?: () => void) => {
+  const handleDelete = (row: FeeSupportRow) => {
     if (!canManageFees(getCurrentUser()?.role)) {
       Alert.alert("Not allowed", FEE_ADMIN_ONLY_MESSAGE);
       return;
@@ -732,7 +782,6 @@ const FeeSupport = () => {
               markFeeSupportsStale();
               if (feeReplyOutcome(owner, readSessionView(), null) === "stale") return;
               remove(row.id);
-              afterDelete?.();
             } catch (err) {
               markFeeSupportsStale();
               const outcome = feeReplyOutcome(
@@ -742,10 +791,8 @@ const FeeSupport = () => {
               );
               if (outcome === "stale") return;
               if (outcome === "unknown") {
-                // The delete may have happened (R5): reload, never retry or claim a failure. The
-                // detail sheet closes, since its row may no longer exist.
+                // The delete may have happened (R5): reload, never retry or claim a failure.
                 void refetch();
-                afterDelete?.();
                 Alert.alert(UNKNOWN_DELETE_NOTICE.title, UNKNOWN_DELETE_NOTICE.message);
                 return;
               }
@@ -764,8 +811,82 @@ const FeeSupport = () => {
     );
   };
 
-  // The page's secondary actions as module-hub shortcuts; Create is the
-  // header's New action.
+  // Delete Selected — the web bulk bar's delete (POST /fee-supports/bulk-delete), with the
+  // same confirmation, booking fee note and session rules as a single delete.
+  const handleBulkDelete = () => {
+    if (!canManageFees(getCurrentUser()?.role)) {
+      Alert.alert("Not allowed", FEE_ADMIN_ONLY_MESSAGE);
+      return;
+    }
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    // A fee whose deposit setting is not known yet has no Delete (D1); neither does a batch with one.
+    if (!ids.every(resolvedNow)) {
+      Alert.alert(
+        "Can't delete yet",
+        "Some of the selected fees are still being checked, so they can't be deleted yet. Pull down to refresh, then try again.",
+      );
+      return;
+    }
+    const owner = captureOwner();
+    if (!owner) return;
+    const anyBookingFee = rowsRef.current.rows.some(
+      (r) => ids.includes(r.id) && r.depositFlag === "deposit",
+    );
+    Alert.alert(
+      "Delete fee supports",
+      `Delete ${ids.length} fee support(s)?${anyBookingFee ? bookingFeeDeleteNote("deposit") : ""}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const view = readSessionView();
+            if (!canConfirm(owner, view, canManageFees(getCurrentUser()?.role))) return;
+            if (!ids.every(resolvedNow)) return;
+            setBulkDeleting(true);
+            try {
+              await bulkDeleteFeeSupports(owner.token, ids);
+              markFeeSupportsStale();
+              if (feeReplyOutcome(owner, readSessionView(), null) === "stale") return;
+              ids.forEach((id) => remove(id));
+              setSelectedIds(new Set());
+            } catch (err) {
+              markFeeSupportsStale();
+              const outcome = feeReplyOutcome(
+                owner,
+                readSessionView(),
+                err instanceof ApiError ? err.status : 0,
+              );
+              if (outcome === "stale") return;
+              if (outcome === "unknown") {
+                // The delete may have happened (R5): reload, never retry or claim a failure.
+                setSelectedIds(new Set());
+                void refetch();
+                Alert.alert(
+                  UNKNOWN_DELETE_NOTICE.title,
+                  "We couldn't confirm whether these fees were deleted. The list has been reloaded — check it before trying again.",
+                );
+                return;
+              }
+              Alert.alert(
+                "Couldn't delete fees",
+                err instanceof Error && err.message
+                  ? err.message
+                  : "Could not delete the selected fee supports.",
+              );
+            } finally {
+              if (isOwnerCurrent(owner, readSessionView())) setBulkDeleting(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  // The page's secondary actions as module-hub shortcuts; Create sits under the
+  // summary cards.
   const moreShortcuts: HubQuickLink[] = [
     {
       label: exporting ? "Exporting…" : "Export CSV",
@@ -784,7 +905,7 @@ const FeeSupport = () => {
 
   return (
     <View className="flex-1 bg-gray-50 dark:bg-black">
-      {/* Header — back, title, and the primary New action. */}
+      {/* Header — back and title. Create Fee sits under the summary cards. */}
       <View className="bg-white dark:bg-neutral-900 pt-12 pb-3 px-4 w-full z-10 border-b border-gray-100 dark:border-neutral-800">
         <View className="flex-row items-center gap-3">
           <Pressable
@@ -801,17 +922,6 @@ const FeeSupport = () => {
           >
             Fee Supports
           </Text>
-          {canCreate && (
-            <Pressable
-              onPress={() => router.push("/pricing/create-fee-support")}
-              className="flex-row items-center gap-1 h-9 pl-2.5 pr-3.5 rounded-full bg-[#0644C7] active:opacity-90"
-              accessibilityRole="button"
-              accessibilityLabel="Create fee support"
-            >
-              <Feather name="plus" size={16} color="#FFFFFF" />
-              <Text className="text-sm font-semibold text-white">New</Text>
-            </Pressable>
-          )}
         </View>
       </View>
 
@@ -892,6 +1002,21 @@ const FeeSupport = () => {
                 ]}
               />
             )
+          )}
+
+          {/* Create Fee — the primary action, full width under the cards, above More. */}
+          {canCreate && (
+            <Pressable
+              onPress={() => router.push("/pricing/create-fee-support")}
+              className="mt-4 h-11 rounded-xl items-center justify-center flex-row gap-2 bg-[#0644C7] active:opacity-90"
+              accessibilityRole="button"
+              accessibilityLabel="Create fee"
+            >
+              <Feather name="plus" size={16} color="#FFFFFF" />
+              <Text numberOfLines={1} className="text-white font-semibold text-sm">
+                Create Fee
+              </Text>
+            </Pressable>
           )}
 
           {/* More — the page's secondary actions as module-hub shortcuts. */}
@@ -992,9 +1117,41 @@ const FeeSupport = () => {
             <>
               {/* Table (default) and card layouts render from the same
                   `paged` slice — switching is instant and never refetches. */}
+              {/* Web BulkActionsBar: "N fee support(s) selected", Delete Selected, Clear selection. */}
+              {viewMode === "table" && canManage && selectedIds.size > 0 && (
+                <View className="flex-row flex-wrap items-center gap-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 px-4 py-3 mb-3">
+                  <Text className="text-sm font-medium text-[#0644C7] dark:text-blue-300">
+                    {selectedIds.size} fee support(s) selected
+                  </Text>
+                  <Pressable
+                    onPress={handleBulkDelete}
+                    disabled={bulkDeleting}
+                    className={`flex-row items-center gap-1.5 px-3 py-2 rounded-lg bg-red-600 active:opacity-80 ${
+                      bulkDeleting ? "opacity-60" : ""
+                    }`}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete selected fee supports"
+                  >
+                    {bulkDeleting ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Feather name="trash-2" size={14} color="#FFFFFF" />
+                    )}
+                    <Text className="text-xs font-semibold text-white">Delete Selected</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setSelectedIds(new Set())}
+                    disabled={bulkDeleting}
+                    hitSlop={8}
+                    className="ml-auto"
+                    accessibilityRole="button"
+                  >
+                    <Text className="text-xs text-gray-500 dark:text-gray-400">Clear selection</Text>
+                  </Pressable>
+                </View>
+              )}
               {viewMode === "table" ? (
                 <FeeSupportTable
-                  onView={setDetailRow}
                   rows={paged}
                   cols={cols}
                   busyId={busyId}
@@ -1003,6 +1160,11 @@ const FeeSupport = () => {
                   onToggle={handleToggle}
                   onEdit={handleEdit}
                   onDelete={handleDelete}
+                  sort={sort}
+                  onSortPress={onSortPress}
+                  selectedIds={canManage ? selectedIds : undefined}
+                  onToggleRow={canManage ? toggleRow : undefined}
+                  onToggleAll={canManage ? toggleAllOnPage : undefined}
                 />
               ) : (
                 paged.map((row) => (
@@ -1032,19 +1194,6 @@ const FeeSupport = () => {
           )}
         </View>
       </ScrollView>
-
-      {/* Per-fee details, opened by tapping a table row. Edit / Delete reuse
-          the same handlers as the row's inline action buttons. */}
-      <FeeSupportDetailSheet
-        visible={detailRow !== null}
-        row={detailRow}
-        busy={detailRow != null && busyId === detailRow.id}
-        canManage={canManage}
-        resolved={detailRow != null && isResolved(detailRow)}
-        onClose={() => setDetailRow(null)}
-        onEdit={handleEdit}
-        onDelete={(row) => handleDelete(row, () => setDetailRow(null))}
-      />
 
       {/* All filters in one sheet, same as the other list screens. */}
       <FeeSupportFiltersSheet
