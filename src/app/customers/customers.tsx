@@ -382,6 +382,8 @@ const Customers = () => {
         return false;
       if (filters.sms === "opted_in" && !c.smsConsent) return false;
       if (filters.sms === "not_opted_in" && c.smsConsent) return false;
+      if (filters.emailOffers === "opted_in" && !c.emailConsent) return false;
+      if (filters.emailOffers === "not_opted_in" && c.emailConsent) return false;
       const created = c.createdAt ? c.createdAt.slice(0, 10) : null;
       if (filters.createdStart && (!created || created < filters.createdStart))
         return false;
@@ -627,7 +629,7 @@ const Customers = () => {
     try {
       const header = [
         "ID", "Name", "Email", "Phone", "Company", "Job Title", "Location",
-        "Tags", "Source", "Status", "SMS", "Address", "City", "State", "ZIP",
+        "Tags", "Source", "Status", "SMS", "Email Offers", "Address", "City", "State", "ZIP",
         "Country", "Notes", "Created", "Updated", "First Name", "Last Name",
       ];
       const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -638,7 +640,8 @@ const Customers = () => {
         [
           c.id, c.name, c.email, c.phone, c.companyName, c.jobTitle,
           c.locationName, c.tags.join("; "), c.source, c.status,
-          c.smsConsent ? "Opted In" : "No", c.address, c.city, c.state, c.zip,
+          c.smsConsent ? "Opted In" : "No", c.emailConsent ? "Opted In" : "No",
+          c.address, c.city, c.state, c.zip,
           c.country, c.notes, stamp(c.createdAt), stamp(c.updatedAt),
           c.firstName, c.lastName,
         ]

@@ -15,6 +15,7 @@ export type CustomerFilterValues = {
   source: string;
   company: string;
   sms: string;
+  emailOffers: string;
   createdStart: string;
   createdEnd: string;
 };
@@ -25,6 +26,7 @@ export const EMPTY_CUSTOMER_FILTERS: CustomerFilterValues = {
   source: "all",
   company: "all",
   sms: "all",
+  emailOffers: "all",
   createdStart: "",
   createdEnd: "",
 };
@@ -37,6 +39,7 @@ export function countActiveCustomerFilters(v: CustomerFilterValues): number {
   if (v.source !== "all") n++;
   if (v.company !== "all") n++;
   if (v.sms !== "all") n++;
+  if (v.emailOffers !== "all") n++;
   if (v.createdStart !== "" || v.createdEnd !== "") n++;
   return n;
 }
@@ -49,6 +52,13 @@ const STATUS_OPTS: SelectOption[] = [
 
 const SMS_OPTS: SelectOption[] = [
   { label: "All SMS Consent", value: "all" },
+  { label: "Opted In", value: "opted_in" },
+  { label: "Not Opted In", value: "not_opted_in" },
+];
+
+/** Web Customers `email_offers` filter (zappoint ea557f1). */
+const EMAIL_OFFERS_OPTS: SelectOption[] = [
+  { label: "All Email Offers", value: "all" },
   { label: "Opted In", value: "opted_in" },
   { label: "Not Opted In", value: "not_opted_in" },
 ];
@@ -140,6 +150,12 @@ export function CustomerFiltersSheet({
             value={values.sms}
             options={SMS_OPTS}
             onSelect={(v) => set({ sms: String(v) })}
+          />
+          <SelectField
+            label="Email Offers"
+            value={values.emailOffers}
+            options={EMAIL_OFFERS_OPTS}
+            onSelect={(v) => set({ emailOffers: String(v) })}
           />
 
           {/* Created Date — opens the shared range calendar */}

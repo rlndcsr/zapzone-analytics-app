@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 
+import { formatDateET } from "../../lib/date/venueTime";
 import { getToken } from "../../lib/session";
 import {
   addContactTag,
@@ -627,6 +628,23 @@ export function ContactActionsSheet({
               >
                 {contact.smsConsent ? "Opted In" : "Not Opted In"}
               </Text>
+            </Field>
+            {/* Web Customers view (zappoint ea557f1): agreed to news and offers by email, and when. */}
+            <Field label="Email Offers">
+              {contact.emailConsent ? (
+                <Text className="text-sm font-semibold" style={{ color: "#16a34a" }}>
+                  Opted In
+                  {contact.emailConsentAt ? (
+                    <Text className="font-normal text-gray-500 dark:text-gray-400">
+                      {` · ${formatDateET(contact.emailConsentAt, { month: "short", fallback: "" })}`}
+                    </Text>
+                  ) : null}
+                </Text>
+              ) : (
+                <Text className="text-sm font-semibold" style={{ color: "#6b7280" }}>
+                  Not Opted In
+                </Text>
+              )}
             </Field>
           </Section>
 

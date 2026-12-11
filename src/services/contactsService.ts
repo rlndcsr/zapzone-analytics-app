@@ -28,6 +28,13 @@ export type ContactRow = {
   notes: string | null;
   status: ContactStatus;
   smsConsent: boolean;
+  /**
+   * Agreed to news and offers by email (Backend ce30e54): a booking-site checkout tick, a waiver
+   * marketing opt-in or an RSVP opt-in. Customer campaigns go only to these. Staff cannot set it.
+   */
+  emailConsent: boolean;
+  /** When they agreed; null when unknown or not opted in. */
+  emailConsentAt: string | null;
   address: string | null;
   city: string | null;
   state: string | null;
@@ -53,6 +60,8 @@ type RawContact = {
   notes?: string | null;
   status?: string | null;
   sms_consent?: boolean | null;
+  email_consent?: boolean | null;
+  email_consent_at?: string | null;
   address?: string | null;
   city?: string | null;
   state?: string | null;
@@ -87,6 +96,8 @@ function mapContact(raw: RawContact): ContactRow {
     notes: strOrNull(raw.notes),
     status: raw.status === "inactive" ? "inactive" : "active",
     smsConsent: !!raw.sms_consent,
+    emailConsent: !!raw.email_consent,
+    emailConsentAt: raw.email_consent ? strOrNull(raw.email_consent_at) : null,
     address: strOrNull(raw.address),
     city: strOrNull(raw.city),
     state: strOrNull(raw.state),

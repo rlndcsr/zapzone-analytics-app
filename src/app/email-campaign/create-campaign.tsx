@@ -60,7 +60,7 @@ type RecipientCard = {
 };
 
 const RECIPIENT_CARDS: RecipientCard[] = [
-  { value: "customers", label: "Customers", desc: "All active customers; each email has an unsubscribe link", icon: "users" },
+  { value: "customers", label: "Customers", desc: "Customers who agreed to news and offers by email; each email has an unsubscribe link", icon: "users" },
   { value: "attendants", label: "Attendants", desc: "Staff members at location", icon: "user-check" },
   { value: "company_admin", label: "Company Admins", desc: "Company administrators", icon: "briefcase" },
   { value: "location_managers", label: "Location Managers", desc: "Location managers", icon: "map-pin" },

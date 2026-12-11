@@ -272,6 +272,21 @@ const COLUMNS: Column[] = [
       ),
   },
   {
+    // Web Customers `email_offers` (zappoint ea557f1): agreed to news and offers by email.
+    key: "email_offers",
+    label: "Email Offers",
+    group: "Status",
+    width: 130,
+    render: (c) =>
+      c.emailConsent ? (
+        <Text className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+          Opted In
+        </Text>
+      ) : (
+        <Text className="text-sm text-gray-500 dark:text-gray-400">No</Text>
+      ),
+  },
+  {
     key: "address",
     label: "Address",
     group: "Address",
@@ -411,7 +426,7 @@ export const allCustomerColumnKeys = (): Set<string> =>
 
 /**
  * Table layout for the Customers list, mirroring the web admin's contacts
- * table: Name, Email, Phone, Company, Job Title, Location, Tags, Status, SMS by
+ * table: Name, Email, Phone, Company, Job Title, Location, Tags, Status, SMS, Email Offers by
  * default, with ID / Source / Notes / the address fields / Created / Updated
  * available from the "Columns" sheet. Horizontally scrollable with fixed column
  * widths. Rows are inert — viewing and editing run off the Actions cell — so a

@@ -101,7 +101,7 @@ export function CampaignExportSheet({
             checked={values.activeOnly}
             onToggle={() => onChange({ ...values, activeOnly: !values.activeOnly })}
             alignTop
-            label="Export only active (opted-in) customers"
+            label="Export only active customers"
           />
         </View>
 
