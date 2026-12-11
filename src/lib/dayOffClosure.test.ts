@@ -153,7 +153,7 @@ describe("an operating window (open for set hours)", () => {
   it("words the open hours and what they leave blocked, as the web does", () => {
     assert.equal(describeOperatingWindow("12:00", "16:00"), "Open only 12:00 PM – 4:00 PM");
     assert.equal(describeOperatingWindow("12:00", ""), "Opens late at 12:00 PM");
-    assert.equal(describeOperatingWindow("", "16:00"), "Closes early at 4:00 PM");
+    assert.equal(describeOperatingWindow("", "16:00"), "Closes at 4:00 PM");
     assert.equal(describeOperatingWindow("18:00", "02:00"), "Open only 6:00 PM – 2:00 AM (next morning)");
     assert.equal(describeBlockedPeriod("12:00", "16:00"), "Blocked before 12:00 PM and from 4:00 PM");
     assert.equal(describeBlockedPeriod("", "00:00"), "Nothing is blocked");

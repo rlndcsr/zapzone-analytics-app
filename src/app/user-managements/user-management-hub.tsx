@@ -56,9 +56,9 @@ const UserManagementHub = () => {
     },
     {
       icon: "calendar",
-      title: "Day Offs",
-      description: "Blocked dates and holidays for the venue.",
-      tags: ["Holidays", "Blocked dates"],
+      title: "Special Days",
+      description: "Closures and special hours for a date.",
+      tags: ["Closures", "Special hours"],
       accent: "#7C3AED",
       route: "/user-managements/day-offs",
     },
@@ -68,7 +68,7 @@ const UserManagementHub = () => {
     <ModuleHubScreen
       title={isCompanyAdmin ? "Administration" : "Team"}
       heading="What would you like to do?"
-      intro="Look after your team, from staff accounts and PINs to activity and days off."
+      intro="Look after your team, from staff accounts and PINs to activity and special days."
       quickLinks={quickLinks}
       modules={modules}
     />

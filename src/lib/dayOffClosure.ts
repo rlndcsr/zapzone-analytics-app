@@ -134,14 +134,14 @@ export const operatingWindowError = (opensAt: string, closesAt: string): string 
   return null;
 };
 
-/** "Open only 12:00 PM – 4:00 PM", "Opens late at …", "Closes early at …". */
+/** "Open only 12:00 PM – 4:00 PM", "Opens late at …", "Closes at …" (web 24058fa). */
 export const describeOperatingWindow = (opensAt: string, closesAt: string): string => {
   const opens = clockMinutes(opensAt);
   const closes = overnightClose(opens, closingMinutes(closesAt));
 
   if (opens !== null && closes !== null) return `Open only ${formatMinutes(opens)} – ${formatMinutes(closes)}`;
   if (opens !== null) return `Opens late at ${formatMinutes(opens)}`;
-  if (closes !== null) return `Closes early at ${formatMinutes(closes)}`;
+  if (closes !== null) return `Closes at ${formatMinutes(closes)}`;
   return "Open all day";
 };
 

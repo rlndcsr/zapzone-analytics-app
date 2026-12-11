@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import type { DayOff } from "../../services/dayOffsService";
 
 /**
- * Card and table layouts for the Days Off & Availability list, mirroring the
+ * Card and table layouts for the Special Days list, mirroring the
  * web admin's DayOffs page (zappoint `pages/admin/dayoffs/DayOffs.tsx`): the
  * same fields, badges and per-block actions (Edit, Copy to another date,
  * History, Remove). Built the same way as the Manage Attractions card and

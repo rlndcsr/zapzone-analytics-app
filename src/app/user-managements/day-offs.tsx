@@ -592,8 +592,12 @@ function WindowFields({
               onPress={onPickCloses}
               onClear={onClearCloses}
             />
+            {/* Web Special Days form (zappoint 0ae3e2f, 24058fa, cea8810). */}
             <Text className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              Leave blank to close at the usual time. 12:00 AM means midnight.
+              Leave blank to close at the usual time. 12:00 AM means midnight; to close at midnight or later, also fill in Opens at.
+            </Text>
+            <Text className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              For packages, a later close than usual adds bookable times when these hours start before the package’s usual close. A package that usually closes by midnight stops at midnight. With Entire location this applies to every package; choose Birthday packages to limit it.
             </Text>
           </View>
         </View>
@@ -1033,7 +1037,7 @@ const DayOffs = () => {
               } catch (err) {
                 Alert.alert(
                   "Delete failed",
-                  err instanceof Error ? err.message : "Could not delete this day off.",
+                  err instanceof Error ? err.message : "Could not remove this block.",
                 );
               }
             },
@@ -1144,7 +1148,7 @@ const DayOffs = () => {
             } catch (err) {
               Alert.alert(
                 "Delete failed",
-                err instanceof Error ? err.message : "Could not delete the selected day offs.",
+                err instanceof Error ? err.message : "Could not remove the selected blocks.",
               );
             }
           },
@@ -1416,7 +1420,7 @@ const DayOffs = () => {
             numberOfLines={1}
             className="flex-1 text-gray-900 dark:text-white text-lg font-semibold"
           >
-            Days Off & Availability
+            Special Days
           </Text>
         </View>
       </View>
@@ -1440,7 +1444,7 @@ const DayOffs = () => {
       >
         <View className="px-4 mt-4">
           <Text className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-            Block the location, birthday packages, rooms or attractions for a day or outside set hours.
+            Close the location, birthday packages, rooms or attractions for a day, or set special hours for a date, including a later close.
           </Text>
 
           {/* Actions — Select and Several dates, with Add block full width below. */}
@@ -2216,7 +2220,7 @@ const DayOffs = () => {
               <ActivityIndicator color="#FFFFFF" />
             ) : (
               <Text className="text-base font-semibold text-white">
-                Create {bulkDates.size} Day Off{bulkDates.size === 1 ? "" : "s"}
+                Block {bulkDates.size} date{bulkDates.size === 1 ? "" : "s"}
               </Text>
             )}
           </Pressable>
