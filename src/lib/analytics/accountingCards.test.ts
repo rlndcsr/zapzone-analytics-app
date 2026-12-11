@@ -11,6 +11,7 @@ import {
   gatewayNetMath,
   parseCardDetail,
   parseCategoryCards,
+  recordsCountLabel,
   toggleHiddenCard,
   type CardSummary,
 } from "./accountingCards.ts";
@@ -150,10 +151,28 @@ describe("card drill-down", () => {
     assert.deepEqual(detail.payments[0].reversals, [{ id: 12, kind: "void", at: null, amount: 50, bookingFee: 1.75 }]);
     assert.equal(detail.records[0].key, "booking-5");
     assert.equal(detail.records[0].balance, 0);
+    assert.equal(detail.records[0].cancelled, false);
     assert.equal(
       gatewayNetMath(detail.totals, 94, money),
       "Card payments $100.00 minus tax and customer fees on them $6.00 = $94.00 Gateway Net. Booking fees are not part of Gateway Net.",
     );
+  });
+
+  it("marks money kept on cancelled bookings and counts only real sales (Backend 2fd8adc, web 42a5eb7)", () => {
+    const detail = parseCardDetail({
+      totals: {},
+      records: [
+        { payable_type: "booking", id: 1, collected: 50, balance: 0, cancelled: true },
+        { payable_type: "booking", id: 2, collected: 80 },
+        { payable_type: "attraction_purchase", id: 3, collected: 20, cancelled: false },
+      ],
+    });
+    assert.ok(detail);
+    assert.deepEqual(detail.records.map((r) => r.cancelled), [true, false, false]);
+    assert.equal(recordsCountLabel(detail.records), "2 sales + 1 cancelled, money kept");
+    assert.equal(recordsCountLabel(detail.records.slice(1, 2)), "1 sale");
+    assert.equal(recordsCountLabel(detail.records.slice(0, 1)), "0 sales + 1 cancelled, money kept");
+    assert.equal(recordsCountLabel([]), "0 sales");
   });
 
   it("refuses an unreadable detail and omits the Gateway Net line without deductions", () => {

@@ -79,7 +79,7 @@ export const ACCOUNTING_BASE_CARDS: BaseCardDef[] = [
     icon: "dollar-sign",
     isCurrency: true,
     isNegative: false,
-    info: "Paid so far on these bookings and purchases, including booking fees. Each payment is counted once.",
+    info: "Paid so far on these bookings and purchases, including booking fees and money kept on cancelled ones. Each payment is counted once.",
     read: (s) => s.collected,
   },
   {
@@ -241,6 +241,11 @@ export type CardRecord = {
   bookingFee: number;
   collected: number;
   balance: number;
+  /**
+   * A cancelled booking or purchase listed only for the money kept on it (Backend 6b4bf29 /
+   * 2fd8adc): it is not counted as a sale, and its balance is 0.
+   */
+  cancelled: boolean;
 };
 
 export type CardTotals = {
@@ -350,6 +355,7 @@ export function parseCardDetail(data: unknown): CardDetail | null {
       bookingFee: num(r.booking_fee),
       collected: num(r.collected),
       balance: num(r.balance),
+      cancelled: r.cancelled === true,
     })),
   };
 }
@@ -359,6 +365,16 @@ const RECORD_CARDS = new Set(["quantity_sold", "discount_amount", "tax_amount", 
 
 export const cardShowsRecords = (key: string): boolean =>
   RECORD_CARDS.has(key) || key.startsWith("category:");
+
+/**
+ * The "Bookings & purchases" count (web `CardDetailModal`, zappoint 42a5eb7): only real sales are
+ * counted, and cancelled rows that kept money are named separately — "3 sales + 1 cancelled, money kept".
+ */
+export function recordsCountLabel(records: readonly Pick<CardRecord, "cancelled">[]): string {
+  const keptOnCancelled = records.filter((record) => record.cancelled).length;
+  const sales = plural(records.length - keptOnCancelled, "sale", "sales");
+  return keptOnCancelled > 0 ? `${sales} + ${keptOnCancelled} cancelled, money kept` : sales;
+}
 
 export const PAYMENT_KIND_LABELS: Record<string, string> = {
   deposit: "Deposit",

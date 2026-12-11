@@ -8,6 +8,7 @@ import {
   cardMethodLabel,
   cardShowsRecords,
   gatewayNetMath,
+  recordsCountLabel,
   sameAmount,
   titleCase,
   type AccountingCardView,
@@ -146,6 +147,11 @@ function RecordItem({ record }: { record: CardRecord }) {
           <Text className="text-xs text-gray-500 dark:text-gray-400">
             {record.category || "—"} · {day(record.date)} · Qty {record.quantity.toLocaleString("en-US")}
           </Text>
+          {record.cancelled && (
+            <View className="self-start mt-1 rounded-full border border-gray-300 bg-white px-2 py-0.5 dark:border-neutral-600 dark:bg-neutral-900">
+              <Text className="text-xs font-medium text-gray-700 dark:text-gray-300">Cancelled</Text>
+            </View>
+          )}
         </View>
         <View className="items-end">
           <Text className="text-[11px] text-gray-500 dark:text-gray-400">Collected</Text>
@@ -348,7 +354,7 @@ export function AccountingCardDetailSheet({
             {!!netMath && <Text className="text-xs text-gray-500 dark:text-gray-400 mt-3">{netMath}</Text>}
 
             {!!cardKey && cardShowsRecords(cardKey) && (
-              <Section title="Bookings & purchases" subtitle={count(records.length, "sale", "sales")}>
+              <Section title="Bookings & purchases" subtitle={recordsCountLabel(records)}>
                 {records.length === 0 ? (
                   <Text className="text-sm text-gray-500 dark:text-gray-400 py-4 text-center">
                     No bookings or purchases for these dates.
