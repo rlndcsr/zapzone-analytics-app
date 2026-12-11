@@ -60,6 +60,7 @@ import {
   DEPOSIT_UNRESOLVED_HINT,
   UNKNOWN_DELETE_NOTICE,
   UNKNOWN_STATUS_NOTICE,
+  bookingFeeDeleteNote,
   depositColumnEvidence,
   isDepositResolved,
 } from "../../lib/pricing/depositFee";
@@ -715,7 +716,7 @@ const FeeSupport = () => {
     if (!owner) return;
     Alert.alert(
       "Delete fee support",
-      `Delete "${row.feeName}"? This can't be undone.`,
+      `Delete "${row.feeName}"? This can't be undone.${bookingFeeDeleteNote(row.depositFlag)}`,
       [
         { text: "Cancel", style: "cancel" },
         {

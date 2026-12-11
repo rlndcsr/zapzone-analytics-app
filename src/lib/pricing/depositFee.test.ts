@@ -9,6 +9,7 @@ import {
   UNKNOWN_DELETE_NOTICE,
   UNKNOWN_EDIT_TEXT,
   UNKNOWN_STATUS_NOTICE,
+  bookingFeeDeleteNote,
   classifyEditDeposit,
   confirmDepositSave,
   depositColumnEvidence,
@@ -50,6 +51,17 @@ describe("parseDepositFlag — four states (FR-001, S1)", () => {
     assert.equal(isConfirmedDepositFlag("order"), true);
     assert.equal(isConfirmedDepositFlag("not_reported"), false);
     assert.equal(isConfirmedDepositFlag("unrecognised"), false);
+  });
+});
+
+describe("bookingFeeDeleteNote — web FeeSupports delete warning (28ebb65)", () => {
+  it("warns only for a confirmed booking fee", () => {
+    const note = bookingFeeDeleteNote("deposit");
+    assert.ok(note.startsWith("\n\nBooking fees: if no other booking fee setting for this category is left"));
+    assert.ok(note.endsWith("To stop the booking fee for these items, set the setting to Inactive instead."));
+    for (const flag of ["order", "not_reported", "unrecognised"] as const) {
+      assert.equal(bookingFeeDeleteNote(flag), "", flag);
+    }
   });
 });
 

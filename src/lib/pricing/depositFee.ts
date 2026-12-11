@@ -20,6 +20,16 @@ export const DEPOSIT_FLAG_LABEL: Record<DepositFlag, string> = {
 export const isConfirmedDepositFlag = (flag: DepositFlag): flag is "deposit" | "order" =>
   flag === "deposit" || flag === "order";
 
+/**
+ * Added to the delete confirmation for a booking fee (a fee added on the deposit), as the web's
+ * `bookingFeeDeleteNote` does (Web Admin 693b5c0, f903085, 28ebb65): deleting it can hand the
+ * category to the venue's booking fee, while Inactive stops it. Empty for any other fee.
+ */
+export const bookingFeeDeleteNote = (flag: DepositFlag): string =>
+  flag === "deposit"
+    ? "\n\nBooking fees: if no other booking fee setting for this category is left (active or Inactive), the category is then charged the venue’s booking fee, as long as all of the venue’s active booking fees (venue settings, and company-wide ones that apply to all items) share one name and percentage. A company-wide setting affects every venue. To stop the booking fee for these items, set the setting to Inactive instead."
+    : "";
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 

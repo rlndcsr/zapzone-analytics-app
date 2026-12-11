@@ -92,7 +92,7 @@ const ENTITY_NOUN: Record<FeeSupportEntityType, { one: string; many: string }> =
     membership: { one: "membership plan", many: "membership plans" },
   };
 
-/** Web Admin 1857a4d wording for "Add on deposit?" (FeeSupports.tsx L884–908). */
+/** Web Admin wording for "Add on deposit?" (1857a4d; the Yes hint as of f903085). */
 const DEPOSIT_OPTIONS: { value: boolean; label: string; hint: string }[] = [
   {
     value: false,
@@ -102,7 +102,7 @@ const DEPOSIT_OPTIONS: { value: boolean; label: string; hint: string }[] = [
   {
     value: true,
     label: "Yes",
-    hint: "A percentage of what the guest pays online by card: the deposit, a full payment, or a balance paid online. Shown at checkout and charged with that payment. Never charged at the desk.",
+    hint: "A percentage of what the guest pays online by card: the deposit, a full payment, or a balance paid online. Shown at checkout and charged with that payment. Never charged at the desk, including when you book on the booking site while signed in as staff. It also covers packages, attractions or events that have no booking fee setting of their own, as long as all of the venue’s active booking fees share this name and percentage (a company-wide setting counts here only when it applies to all items). Only active settings charge, and only for the items they cover. To stop the fee for a category, set its setting to Inactive. If it is the venue’s only booking fee, that also stops it for the categories it covers.",
   },
 ];
 
