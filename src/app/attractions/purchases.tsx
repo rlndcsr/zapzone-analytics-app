@@ -49,6 +49,12 @@ import {
   prettyStatus,
   purchaseStatusTone,
 } from "../../lib/attractions/purchaseDisplay";
+import {
+  isPurchaseSortKey,
+  nextPurchaseSort,
+  sortPurchases,
+  type PurchaseSort,
+} from "../../lib/attractions/purchaseSort";
 import { categoryKeyOf } from "../../lib/calendar/categoryFilter";
 import {
   consumeAttractionPurchasesStale,
@@ -307,6 +313,9 @@ const ManagePurchases = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(5);
+  // Table column sort (web useAdminTable): null is the web default, newest
+  // purchase first. Kept while paging and filtering, as the web keeps it.
+  const [sort, setSort] = useState<PurchaseSort>(null);
   // Presentation layout for the active list — table by default (card view via
   // toggle). Both render the same `paged` slice, so switching never refetches.
   const [viewMode, setViewMode] = useState<ViewMode>("table");
@@ -422,7 +431,7 @@ const ManagePurchases = () => {
       filters.amountMax === "" ? null : parseFloat(filters.amountMax);
     const { createdFrom, createdTo, scheduledFrom, scheduledTo } = filters;
 
-    return listSource.filter((p) => {
+    const rows = listSource.filter((p) => {
       if (filters.status !== "all" && p.status !== filters.status) return false;
       if (
         filters.paymentMethod !== "all" &&
@@ -470,7 +479,11 @@ const ManagePurchases = () => {
       }
       return true;
     });
-  }, [listSource, search, filters]);
+    // Active purchases in the web table's order (default or the tapped column),
+    // before paging, so every page, the cards and the CSV follow it. The
+    // deleted list keeps the server's order, as the web's trash list does.
+    return showDeleted ? rows : sortPurchases(rows, sort);
+  }, [listSource, search, filters, showDeleted, sort]);
 
   // Client-side pagination over the filtered list (matches the notifications
   // pagination: 5 / 10 / 15 per page with Previous / Next).
@@ -496,7 +509,12 @@ const ManagePurchases = () => {
   // off-screen (or deleted) rows.
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [search, filters, activeLocationId, perPage, page, viewMode, showDeleted]);
+  }, [search, filters, activeLocationId, perPage, page, viewMode, showDeleted, sort]);
+
+  // Header tap: ascending, then descending, then back to the default order.
+  const onSortPress = useCallback((key: string) => {
+    if (isPurchaseSortKey(key)) setSort((prev) => nextPurchaseSort(prev, key));
+  }, []);
 
   const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
 
@@ -1150,6 +1168,8 @@ const ManagePurchases = () => {
                     selectedIds={selectedIds}
                     onToggleRow={toggleRow}
                     onToggleAll={toggleAllVisible}
+                    sort={sort}
+                    onSortPress={onSortPress}
                     onView={openPurchaseDetails}
                     onEdit={(purchase) =>
                       router.push({

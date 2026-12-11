@@ -12,7 +12,7 @@ import {
   purchaseStatusTone,
 } from "../../lib/attractions/purchaseDisplay";
 import type { PurchaseRow } from "../../services/attractionPurchasesService";
-import { SelectableTable, type TableColumn } from "./SelectableTable";
+import { SelectableTable, type TableColumn, type TableSort } from "./SelectableTable";
 
 const PRIMARY = "#0644C7";
 
@@ -127,7 +127,8 @@ type Handlers = {
  * Paid is green when fully paid, amber otherwise — the same rule the web uses.
  * The Status cell is a tap-to-change pill and the trailing Actions cell carries
  * the inline View (eye → Details) / Edit (pencil → Edit Purchase) / Delete
- * controls, in the same order as the web table.
+ * controls, in the same order as the web table. Every column but Actions sorts
+ * from its header, as the web marks them `sortable` (see `purchaseSort`).
  */
 function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
   return [
@@ -135,6 +136,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "customer",
       label: "Customer",
       width: 200,
+      sortable: true,
       render: (p) => (
         <View>
           <Text
@@ -166,6 +168,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "attraction",
       label: "Attraction",
       width: 220,
+      sortable: true,
       render: (p) => (
         <View className="flex-row items-center gap-1.5">
           <Text
@@ -187,6 +190,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "quantity",
       label: "Quantity",
       width: 90,
+      sortable: true,
       render: (p) => (
         <View className="self-start min-w-[28px] h-7 px-1.5 rounded-md bg-gray-100 dark:bg-neutral-800 items-center justify-center">
           <Text
@@ -202,6 +206,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "total",
       label: "Total",
       width: 100,
+      sortable: true,
       render: (p) => (
         <Text
           numberOfLines={1}
@@ -215,6 +220,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "paid",
       label: "Paid",
       width: 110,
+      sortable: true,
       render: (p) => {
         const paidInFull = p.amountPaid >= p.totalAmount;
         return (
@@ -242,6 +248,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "paymentMethod",
       label: "Payment",
       width: 130,
+      sortable: true,
       render: (p) => (
         <View>
           <View className="self-start max-w-full px-2 py-1 rounded-md bg-gray-100 dark:bg-neutral-800">
@@ -264,6 +271,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "purchaseDate",
       label: "Purchase Date",
       width: 170,
+      sortable: true,
       render: (p) => (
         <Text numberOfLines={1} className={CELL_TEXT}>
           {formatPurchaseDateTime(p.createdAt)}
@@ -274,6 +282,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "scheduled",
       label: "Scheduled",
       width: 170,
+      sortable: true,
       render: (p) => (
         <Text numberOfLines={1} className={CELL_TEXT}>
           {p.scheduledDate
@@ -286,6 +295,7 @@ function buildColumns(h: Handlers): TableColumn<PurchaseRow>[] {
       key: "status",
       label: "Status",
       width: 140,
+      sortable: true,
       render: (p) => (
         <StatusPill status={p.status} onPress={() => h.onStatusPress(p)} />
       ),
@@ -342,6 +352,8 @@ export function PurchasesTable({
   onStatusPress,
   onDelete,
   onOpenOrder,
+  sort,
+  onSortPress,
 }: {
   purchases: PurchaseRow[];
   selectedIds: Set<number>;
@@ -356,6 +368,10 @@ export function PurchasesTable({
   onDelete: (purchase: PurchaseRow) => void;
   /** Bulk chip in the Attraction cell — open the purchase's parent order. */
   onOpenOrder: (purchase: PurchaseRow) => void;
+  /** The column the parent sorted `purchases` by; null for the default order. */
+  sort: TableSort;
+  /** A sortable header was tapped. */
+  onSortPress: (key: string) => void;
 }) {
   const columns = useMemo(
     () => buildColumns({ onView, onEdit, onStatusPress, onDelete, onOpenOrder }),
@@ -372,6 +388,8 @@ export function PurchasesTable({
       onToggleRow={onToggleRow}
       onToggleAll={onToggleAll}
       rowLabel={(p) => `purchase for ${p.customerName}`}
+      sort={sort}
+      onSortPress={onSortPress}
     />
   );
 }

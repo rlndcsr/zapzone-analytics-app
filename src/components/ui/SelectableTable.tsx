@@ -1,6 +1,6 @@
-import { Feather } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 
 import { Appear } from "./motion/Appear";
 import { PressableScale } from "./motion/PressableScale";
@@ -28,7 +28,12 @@ export type TableColumn<T> = {
   label: string;
   width: number;
   render: (row: T) => ReactNode;
+  /** The header can be tapped to sort by this column (only when the table gets `onSortPress`). */
+  sortable?: boolean;
 };
+
+/** The column the rows are sorted by, as the parent sorted them. */
+export type TableSort = { key: string; direction: "asc" | "desc" } | null;
 
 /**
  * Selection checkbox cell. A nested Pressable so it handles its own touch —
@@ -119,6 +124,12 @@ type Props<T> = {
    * keeps its current style.
    */
   flat?: boolean;
+  /**
+   * Sortable headers, opt-in: the parent sorts the rows and passes the active
+   * column here; a tap on a `sortable` header calls `onSortPress` with its key.
+   */
+  sort?: TableSort;
+  onSortPress?: (key: string) => void;
 };
 
 /**
@@ -139,6 +150,8 @@ function SelectableTableInner<T>({
   onToggleAll,
   rowLabel,
   flat = false,
+  sort = null,
+  onSortPress,
 }: Props<T>) {
   // Selection is opt-in: a table given no `selectedIds` drops the checkbox
   // column entirely rather than showing one that does nothing.
@@ -196,24 +209,70 @@ function SelectableTableInner<T>({
                 }
               />
             )}
-            {columns.map((col) => (
-              <View
-                key={col.key}
-                className="justify-center px-4 py-3"
-                style={{ width: col.width }}
-              >
-                <Text
-                  numberOfLines={1}
-                  className={
-                    flat
-                      ? "text-xs font-medium text-gray-500 dark:text-gray-400"
-                      : "text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500"
+            {columns.map((col) => {
+              const labelClass = flat
+                ? "text-xs font-medium text-gray-500 dark:text-gray-400"
+                : "text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500";
+              if (!col.sortable || !onSortPress) {
+                return (
+                  <View
+                    key={col.key}
+                    className="justify-center px-4 py-3"
+                    style={{ width: col.width }}
+                  >
+                    <Text numberOfLines={1} className={labelClass}>
+                      {col.label}
+                    </Text>
+                  </View>
+                );
+              }
+              // Web AdminDataTable header: the sorted column is tinted with a
+              // chevron for its direction; the others show a faint up-down arrow.
+              const active = sort?.key === col.key;
+              return (
+                <Pressable
+                  key={col.key}
+                  onPress={() => onSortPress(col.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sort by ${col.label}`}
+                  accessibilityHint={
+                    active
+                      ? sort?.direction === "asc"
+                        ? "Sorted ascending. Tap to sort descending."
+                        : "Sorted descending. Tap to clear the sort."
+                      : "Tap to sort ascending."
                   }
+                  className={`self-stretch flex-row items-center gap-1 px-4 py-3 active:bg-gray-100 dark:active:bg-neutral-800 ${
+                    active ? "bg-blue-50 dark:bg-blue-900/20" : ""
+                  }`}
+                  style={{ width: col.width }}
                 >
-                  {col.label}
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    numberOfLines={1}
+                    className={
+                      active
+                        ? `shrink ${
+                            flat
+                              ? "text-xs font-medium"
+                              : "text-[11px] font-semibold uppercase tracking-wide"
+                          } text-[#0644C7] dark:text-blue-400`
+                        : `shrink ${labelClass}`
+                    }
+                  >
+                    {col.label}
+                  </Text>
+                  {active ? (
+                    <Feather
+                      name={sort?.direction === "asc" ? "chevron-up" : "chevron-down"}
+                      size={14}
+                      color="#0644C7"
+                    />
+                  ) : (
+                    <Ionicons name="swap-vertical" size={12} color="#D1D5DB" />
+                  )}
+                </Pressable>
+              );
+            })}
           </View>
 
           {/* Rows */}
