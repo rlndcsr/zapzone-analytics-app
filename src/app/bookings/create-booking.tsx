@@ -2773,9 +2773,13 @@ const CreateBookingScreen = () => {
                       </View>
                     ) : displayedSlots.length === 0 ? (
                       <View className="rounded-lg bg-gray-50 p-4 dark:bg-neutral-800/50">
-                        <Text className="text-center text-sm text-gray-500 dark:text-gray-400">
-                          No start times left on this date. Please try another
-                          day.
+                        {/* Read out when it appears, and dark enough to read (web ae7c0bc). */}
+                        <Text
+                          accessibilityLiveRegion="polite"
+                          className="text-center text-sm text-gray-600 dark:text-gray-300"
+                        >
+                          No start times available on this date. Please try
+                          another day.
                         </Text>
                       </View>
                     ) : (
