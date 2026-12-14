@@ -295,7 +295,7 @@ export function DatePickerSheet({
           <View className="flex-row flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 mt-4 pt-3 border-t border-gray-100 dark:border-neutral-800">
             <LegendItem color="#BFDBFE" label="Available" />
             <LegendItem color={PRIMARY} label="Selected" />
-            <LegendItem color="#FCA5A5" label="Day Off" />
+            <LegendItem color="#FCA5A5" label="Closed" />
             <LegendItem color="#FCD34D" label="Limited hours" />
             <LegendItem color="#E5E7EB" label="Unavailable" />
           </View>

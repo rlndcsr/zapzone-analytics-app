@@ -326,7 +326,7 @@ export function ScheduleCalendar({
         <View className="flex-row flex-wrap items-center mt-2.5 pt-2 border-t border-gray-100 dark:border-neutral-800">
           <LegendItem color="#EFF6FF" borderColor="#BFDBFE" label="Available" />
           <LegendItem color={PRIMARY} label="Selected" />
-          <LegendItem color="#FEE2E2" borderColor="#FECACA" label="Day Off" />
+          <LegendItem color="#FEE2E2" borderColor="#FECACA" label="Closed" />
           <LegendItem
             color="#FFFBEB"
             borderColor="#FCD34D"
