@@ -741,6 +741,8 @@ const CreateBookingScreen = () => {
   const [slot, setSlot] = useState<AvailableSlot | null>(null);
   const [slots, setSlots] = useState<AvailableSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
+  /** "packageId|date" whose times last finished loading — Continue waits for the chosen one (web 0e3182e). */
+  const [slotsAnsweredFor, setSlotsAnsweredFor] = useState("");
   const [addonQty, setAddonQty] = useState<Record<number, number>>({});
   const [attractionQty, setAttractionQty] = useState<Record<number, number>>(
     {},
@@ -1086,6 +1088,7 @@ const CreateBookingScreen = () => {
         if (active) {
           setLoadingSlots(false);
           slotsAnsweredForRef.current = answeredFor;
+          setSlotsAnsweredFor(answeredFor);
         }
       });
     return () => {
@@ -1787,8 +1790,14 @@ const CreateBookingScreen = () => {
       case 2:
         // Date + participants are required; a slot only when the package has
         // any (otherwise the backend auto-assigns the space, as on the web).
+        // Waits until this date's times have loaded, so a list still on its
+        // way — or the last date's — never lets staff through (web 0e3182e).
         return (
-          !!scheduledDate && participants >= 1 && (slots.length === 0 || !!slot)
+          !!scheduledDate &&
+          participants >= 1 &&
+          !loadingSlots &&
+          slotsAnsweredFor === `${pkg?.id}|${scheduledDate}` &&
+          (slots.length === 0 || !!slot)
         );
       case 3:
         return true;
@@ -1809,6 +1818,8 @@ const CreateBookingScreen = () => {
     scheduledDate,
     slot,
     slots.length,
+    loadingSlots,
+    slotsAnsweredFor,
     participants,
     customerName,
     customerPhone,
