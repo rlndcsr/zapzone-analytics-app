@@ -882,16 +882,22 @@ const EditPurchaseScreen = () => {
       markAttractionPurchasesStale();
       void metricsCacheService.clearAllCaches();
 
+      // The save stands either way; a receipt that didn't go out is said so (web 9bc0270).
+      let receiptFailed = false;
       if (sendNotification) {
         try {
           const qr = await buildQrDataUrl();
           await sendAttractionPurchaseReceipt(token, record.id, qr, true);
         } catch {
-          // The receipt is best-effort on the web too; the save still stands.
+          receiptFailed = true;
         }
       }
 
-      setToast({ message: "Purchase updated successfully!", type: "success" });
+      setToast(
+        receiptFailed
+          ? { message: "Purchase updated, but the receipt could not be sent.", type: "info" }
+          : { message: "Purchase updated successfully!", type: "success" },
+      );
       setTimeout(() => router.back(), 1200);
     } catch (err) {
       // Show what the API said when it refuses the save — a full time slot comes
