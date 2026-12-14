@@ -1096,6 +1096,11 @@ const CreateBookingScreen = () => {
     };
   }, [pkg, scheduledDate]);
 
+  // A new date's times count as loading until they arrive, so the last date's list (or its
+  // "no times" message) is never shown or accepted for this one (web 6aa0ccb).
+  const timesLoading =
+    loadingSlots || slotsAnsweredFor !== `${pkg?.id}|${scheduledDate}`;
+
   const packageDurationMinutes = useMemo(() => {
     if (!pkg) return 0;
     const value = Number(pkg.duration);
@@ -1795,8 +1800,7 @@ const CreateBookingScreen = () => {
         return (
           !!scheduledDate &&
           participants >= 1 &&
-          !loadingSlots &&
-          slotsAnsweredFor === `${pkg?.id}|${scheduledDate}` &&
+          !timesLoading &&
           (slots.length === 0 || !!slot)
         );
       case 3:
@@ -1818,8 +1822,7 @@ const CreateBookingScreen = () => {
     scheduledDate,
     slot,
     slots.length,
-    loadingSlots,
-    slotsAnsweredFor,
+    timesLoading,
     participants,
     customerName,
     customerPhone,
@@ -2778,7 +2781,7 @@ const CreateBookingScreen = () => {
                           Pick a date to see available times.
                         </Text>
                       </View>
-                    ) : loadingSlots ? (
+                    ) : timesLoading ? (
                       <View className="py-6 items-center">
                         <ActivityIndicator color={PRIMARY} />
                       </View>
