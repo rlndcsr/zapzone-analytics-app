@@ -214,6 +214,15 @@
 - **Verification:** Source-verified (scope trait internals Not assessed)
 - **Open questions:** None.
 
+### BR-STAFF-010 — The booking site's welcome pop-up is a company setting, off by default, that company admins switch
+- **Rule:** `companies.welcome_popup_enabled` (default `false`) decides whether location pages on the booking site show the welcome pop-up. It is read with `GET /api/companies/{id}` and changed with `PUT /api/companies/{id}` `{ welcome_popup_enabled }`. Settings > Booking Site shows the switch to company_admin only (Web parity). A missing value reads as off. A save counts only when the reply states the sent value.
+- **Workflow:** Settings > Booking Site.
+- **Enforcement layer:** Backend (server-enforced): the route allows company_admin, admin and location_manager, then the controller answers 403 to anyone but company_admin and admin when the field is sent. Mobile role gating is UX only.
+- **Evidence:** `src/lib/settings/welcomePopup.ts`; `src/components/settings/BookingSiteCard.tsx`; `src/services/companySettingsService.ts`; Backend `bng-be@7ecd4a3:app/Http/Controllers/Api/CompanyController.php` (`update`, `storefront`), migration `2026_12_23_000001`; Web `bng-fe@a804358:src/pages/admin/Settings.tsx`, `src/services/SettingsService.ts`.
+- **Exceptions:** The server also lets `admin` change it; neither Web nor Mobile shows it to that role (KL-ADMIN-011).
+- **Verification:** Test-backed (`src/lib/settings/welcomePopup.test.ts`) for Mobile logic; Backend and Web Source-verified. Device check pending.
+- **Open questions:** None.
+
 ## Analytics
 
 ### BR-ANALYTICS-001 — Performance Analytics is two reports split by role

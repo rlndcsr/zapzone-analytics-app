@@ -177,20 +177,20 @@ Session mechanics (token storage, launch validation, inactivity timeout, 401 tea
 # 6. Settings & integrations
 
 ## Settings
-- **Purpose:** Account summary, dark mode, payment and Google Calendar integrations, overlap-override PIN, notifications link, app-update entry and version footer.
+- **Purpose:** Account summary, dark mode, the booking site's welcome pop-up, payment and Google Calendar integrations, overlap-override PIN, notifications link, app-update entry and version footer.
 - **Implementation status:** Implemented · **Verification:** Source-verified
 
 | Route file | What the user does there |
 |---|---|
-| `src/app/settings/settings.tsx` | Toggle Dark Mode (persisted via `saveTheme`); set/change own overlap-override PIN (`OverridePinModal`) when `canHoldPin`; manage Authorize.Net (`PaymentIntegrationCard`) and Google Calendar (`GoogleCalendarCard`); open Notifications; reopen the update dialog when an update with a download exists |
+| `src/app/settings/settings.tsx` | Toggle Dark Mode (persisted via `saveTheme`); set/change own overlap-override PIN (`OverridePinModal`) when `canHoldPin`; turn the booking site's welcome pop-up on or off (`BookingSiteCard`, company_admin only); manage Authorize.Net (`PaymentIntegrationCard`) and Google Calendar (`GoogleCalendarCard`); open Notifications; reopen the update dialog when an update with a download exists |
 
-- **Roles:** Override-PIN row shown only when `GET /api/override-pin` reports `can_hold_pin` (backend `OverridePinController::APPROVER_ROLES` = company_admin, admin, location_manager — verified). Integration cards render for every role (see below).
-- **Data sources:** `useProfile`; `getOverridePinStatus` (GET `/api/override-pin`); `useAppUpdateStatus` (no extra request; reuses the launch check).
-- **Validation & business rules:** BR-STAFF-008 (override PIN format).
+- **Roles:** Override-PIN row shown only when `GET /api/override-pin` reports `can_hold_pin` (backend `OverridePinController::APPROVER_ROLES` = company_admin, admin, location_manager — verified). Booking Site section shown to company_admin only, as on Web (`canManageWelcomePopup`). Integration cards render for every role (see below).
+- **Data sources:** `useProfile`; `getOverridePinStatus` (GET `/api/override-pin`); `getWelcomePopupEnabled` / `saveWelcomePopupEnabled` (GET / PUT `/api/companies/{id}`); `useAppUpdateStatus` (no extra request; reuses the launch check).
+- **Validation & business rules:** BR-STAFF-008 (override PIN format); BR-STAFF-010 (welcome pop-up setting).
 - **Web Admin counterpart:** `zappoint@5de9d9e:src/pages/admin/Settings.tsx` — **Partial / Not assessed** in detail (cards cite the web's modals).
 - **Platform-specific behaviour:** none found.
-- **Known limitations:** KL-ADMIN-006 (override PIN length rule differs from backend).
-- **Source references:** `src/app/settings/settings.tsx`; `src/lib/overridePin.ts` (`validateOverridePin`).
+- **Known limitations:** KL-ADMIN-006 (override PIN length rule differs from backend); KL-ADMIN-011 (welcome pop-up switch hidden from `admin`).
+- **Source references:** `src/app/settings/settings.tsx`; `src/lib/overridePin.ts` (`validateOverridePin`); `src/components/settings/BookingSiteCard.tsx`; `src/lib/settings/welcomePopup.ts`.
 
 ## Payment Integration card (Authorize.Net)
 - **Purpose:** Show Authorize.Net connection status, list all connections, connect an account, disconnect the caller's own location's account.

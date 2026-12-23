@@ -1,18 +1,21 @@
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColorScheme } from "nativewind";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BookingSiteCard } from "../../components/settings/BookingSiteCard";
 import { GoogleCalendarCard } from "../../components/settings/GoogleCalendarCard";
 import { PaymentIntegrationCard } from "../../components/settings/PaymentIntegrationCard";
 import { OverridePinModal } from "../../components/ui/OverridePinModal";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { SettingsAccountSkeleton } from "../../components/ui/skeleton/SettingsAccountSkeleton";
+import { Toast } from "../../components/ui/Toast";
 import { reopenUpdatePrompt } from "../../lib/appUpdatePrompt";
 import { useAppUpdateStatus } from "../../lib/hooks/useAppUpdateCheck";
 import { useProfile } from "../../lib/hooks/useProfile";
-import { getToken } from "../../lib/session";
+import { getToken, useCurrentUserRole } from "../../lib/session";
+import { canManageWelcomePopup } from "../../lib/settings/welcomePopup";
 import { saveTheme } from "../../lib/theme";
 import { getInstalledAppVersion } from "../../services/appUpdateService";
 import {
@@ -94,6 +97,22 @@ const Settings = () => {
   const [overridePinStatus, setOverridePinStatus] =
     useState<OverridePinStatus | null>(null);
   const [showPinModal, setShowPinModal] = useState(false);
+
+  const role = useCurrentUserRole();
+  // Success line for the Booking Site save, shown for 3s as on Web.
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((message: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), 3000);
+  }, []);
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     const token = getToken();
@@ -223,6 +242,15 @@ const Settings = () => {
             />
           </View>
 
+          {/* Booking Site — the web Settings page's card of the same name,
+              shown to company admins only, as on the web. */}
+          {canManageWelcomePopup(role) ? (
+            <>
+              <SectionTitle>Booking Site</SectionTitle>
+              <BookingSiteCard onSaved={showToast} />
+            </>
+          ) : null}
+
           {/* Integrations — the web Settings page's Payment Integration and
               Google Calendar cards, reading the same endpoints. */}
           <SectionTitle>Integrations</SectionTitle>
@@ -312,6 +340,10 @@ const Settings = () => {
           }
         }}
       />
+
+      {toast ? (
+        <Toast message={toast} type="success" onClose={() => setToast(null)} />
+      ) : null}
     </View>
   );
 };
