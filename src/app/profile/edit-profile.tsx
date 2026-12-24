@@ -1,5 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { Image } from "expo-image";
+import { Building } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -36,6 +37,10 @@ import {
   type UserProfilePayload,
 } from "../../services/profileService";
 
+/** The web's Company Logo tile (w-24 h-24) and its camera badge. */
+const LOGO_TILE = 96;
+const LOGO_BADGE = 30;
+
 const SectionHeader = ({ title }: { title: string }) => (
   <Text className="text-lg font-bold text-gray-900 dark:text-white mb-3 mt-1">
     {title}
@@ -70,7 +75,11 @@ const EditProfile = () => {
   const [registrationNumber, setRegistrationNumber] = useState("");
   /** Existing logo URL from the API, and a newly picked base64 replacement. */
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  /** The address that failed to load, so the tile falls back to the empty box (web onError). */
+  const [logoFailed, setLogoFailed] = useState<string | null>(null);
   const [newLogo, setNewLogo] = useState<string | null>(null);
+  const logoCandidate = newLogo ?? logoUrl;
+  const logoShown = logoCandidate && logoCandidate !== logoFailed ? logoCandidate : null;
   const [sizeSheetOpen, setSizeSheetOpen] = useState(false);
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [address, setAddress] = useState("");
@@ -330,22 +339,44 @@ const EditProfile = () => {
                   <Text className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-200">
                     Company Logo
                   </Text>
-                  <View className="mb-3 flex-row items-center gap-3">
+                  {/* The web's Company Logo tile: a 96px white plate with a
+                      2px border and inner padding, the logo fitted inside; a
+                      dashed grey box with a building when there is none (or it
+                      fails to load); and a camera badge on the corner. */}
+                  <View className="mb-3 flex-row items-center gap-4">
                     <Pressable
                       onPress={pickLogo}
-                      className="h-20 w-20 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-neutral-700 dark:bg-neutral-800"
+                      className="active:opacity-80"
+                      style={{ width: LOGO_TILE, height: LOGO_TILE }}
                       accessibilityRole="button"
                       accessibilityLabel="Choose company logo"
                     >
-                      {newLogo || logoUrl ? (
-                        <Image
-                          source={{ uri: newLogo ?? logoUrl ?? undefined }}
-                          style={{ width: "100%", height: "100%" }}
-                          contentFit="contain"
-                        />
+                      {logoShown ? (
+                        <View className="h-full w-full overflow-hidden rounded-lg border-2 border-gray-200 bg-white p-2 dark:border-neutral-700">
+                          <Image
+                            source={{ uri: logoShown }}
+                            style={{ width: "100%", height: "100%" }}
+                            contentFit="contain"
+                            onError={() => setLogoFailed(logoShown)}
+                          />
+                        </View>
                       ) : (
-                        <Feather name="image" size={22} color="#9CA3AF" />
+                        <View className="h-full w-full items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-100 dark:border-neutral-600 dark:bg-neutral-800">
+                          <Building size={40} color="#9CA3AF" />
+                        </View>
                       )}
+                      <View
+                        className="absolute items-center justify-center border-2 border-white bg-[#0644C7] dark:border-neutral-900"
+                        style={{
+                          right: -4,
+                          bottom: -4,
+                          width: LOGO_BADGE,
+                          height: LOGO_BADGE,
+                          borderRadius: LOGO_BADGE / 2,
+                        }}
+                      >
+                        <Feather name="camera" size={14} color="#FFFFFF" />
+                      </View>
                     </Pressable>
                     <View className="flex-1">
                       <Pressable onPress={pickLogo} accessibilityRole="button">
