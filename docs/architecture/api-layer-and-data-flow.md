@@ -40,6 +40,7 @@ flowchart LR
 |---|---|---|
 | Base URL | `process.env.EXPO_PUBLIC_API_URL`, trailing slashes stripped; **module import throws** if unset. Inlined at bundle time. `__DEV__` logs the resolved URL. | `API_BASE_URL` IIFE |
 | Web URL | `EXPO_PUBLIC_WEB_URL` (optional) else falls back to the API base. Used by `webUrl()` for customer-facing links. | `WEB_BASE_URL`, `webUrl` |
+| Deployed hosts | Which Backend host these variables point at, and its status after the December 2026 Backend move: see [Platform and Release §11](platform-and-release.md). This table describes the mechanism only. | — |
 | Headers | `Accept: application/json`, `Content-Type: application/json`, `Authorization: Bearer <token>` only when `token` passed. Body is `JSON.stringify(body)`. | `apiRequest` |
 | Timeout | `DEFAULT_TIMEOUT_MS = 15000`; per-call `timeoutMs` override (e.g. dashboard metrics, version check, guest waiver calls). Implemented with an internal `AbortController`. | `DEFAULT_TIMEOUT_MS` |
 | Options | `method`, `body`, `signal`, `token`, `timeoutMs`, `publicEndpoint`, internal `_reasonRetried`, `_acknowledgedBlockIds`. | `RequestOptions` |

@@ -99,7 +99,7 @@ flowchart LR
   subgraph Staff devices
     M[ZapZone Mobile<br/>Expo / React Native]
   end
-  W[Web Admin<br/>zappoint SPA] -->|REST + Sanctum| B[(Backend<br/>Laravel API)]
+  W[Web Admin<br/>bng-fe SPA] -->|REST + Sanctum| B[(Backend<br/>bng-be Laravel API)]
   M -->|REST + Sanctum bearer token<br/>src/lib/api.ts| B
   M -->|Card tokenisation only<br/>direct HTTPS| A[Authorize.Net Accept endpoint]
   B -->|Charge with opaque nonce| A

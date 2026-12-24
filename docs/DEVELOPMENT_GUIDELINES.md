@@ -5,7 +5,8 @@
 > **Status:** Baseline (descriptive). **Nothing here is a new mandatory policy.** Mandatory principles are in the
 > ratified constitution (`.specify/memory/constitution.md`, v1.0.0, 2026-11-26). Items marked **Proposed** stay
 > proposals unless the constitution adopts them.
-> **Last reviewed:** 2026-11-26
+> **Last reviewed:** 2026-11-26. §1 repository layout and §13 updated 2026-12-24 for the Web Admin and Backend
+> repository transition.
 > **Inspected revisions:** Mobile `973d281`
 > **Scope & limitations:** Derived from static inspection, including search-based counts. Lint, type-check and
 > tests were not run.
@@ -44,18 +45,40 @@
 
 **Shared rules (apply to every developer):**
 
-- Clone the three repositories as siblings under one parent folder of your choice. Use these exact folder names:
+- Clone the three active repositories as siblings under one parent folder of your choice. The folder names below
+  are **recommended**, not required: a repository's identity is its `origin` remote. No one has to rename an
+  existing checkout.
 
-  | Repository | Folder | Origin |
-  |---|---|---|
-  | Mobile | `zapzone-analytics-app` | `github.com/rlndcsr/zapzone-analytics-app` |
-  | Web Admin | `zappoint` | `github.com/webmaster-big/zappoint` |
-  | Backend | `zapzone-backend` | `github.com/webmaster-big/zapzone-backend` |
+  | Repository | Recommended folder | Origin (identity) | Role |
+  |---|---|---|---|
+  | Mobile | `zapzone-analytics-app` | `github.com/rlndcsr/zapzone-analytics-app` | This repository |
+  | Web Admin | `zapzone-bng-fe` | `github.com/zzdv2/bng-fe` | Reference for intended Web Admin behaviour (read-only) |
+  | Backend | `zapzone-bng-be` | `github.com/zzdv2/bng-be` | Authority for API contracts, authorization, validation and persistence (read-only) |
 
-- Shared instructions (`AGENTS.md`) refer to the reference repositories as `../zappoint` and
-  `../zapzone-backend`. These paths are resolved from the **Mobile repository root**, not from the terminal's
-  current directory. Documentation cites them by name and commit (`zappoint@<sha>:<path>`), never by an absolute
-  path.
+- **Repository transition (December 2026).** After a security incident, the Web Admin and Backend moved to new
+  repositories. Each starts from a "clean starting point" commit holding the code as it ran on 2026-12-14
+  (`bng-fe@fdfa8a4`, `bng-be@a3a16fb`), **without the old history**. The predecessors are historical references
+  only:
+
+  | Predecessor | Folder | Former origin | Use |
+  |---|---|---|---|
+  | Web Admin | `zappoint` | `github.com/webmaster-big/zappoint` (returned "Repository not found" on 2026-12-23) | Interpreting `zappoint@<sha>` citations only |
+  | Backend | `zapzone-backend` | `github.com/webmaster-big/zapzone-backend` (returned "Repository not found" on 2026-12-23) | Interpreting `zapzone-backend@<sha>` citations only |
+
+  - Older documents and specifications cite predecessor commits. Those commits **don't exist** in the replacement
+    repositories, so keep the citations as written.
+  - Never execute code from the predecessors.
+  - A local predecessor clone may be the only remaining copy of that history, so don't delete it.
+  - The predecessor `zappoint` branch `origin/demo` carries a known injected loader (`KL-SEC-006`). Never check it
+    out.
+- Shared instructions (`AGENTS.md`) give the recommended paths `../zapzone-bng-fe` and `../zapzone-bng-be`.
+  - These paths are resolved from the **Mobile repository root**, not from the terminal's current directory.
+  - If a path doesn't resolve on your machine, or the folder's remote isn't `https://github.com/zzdv2/bng-fe` or
+    `https://github.com/zzdv2/bng-be`, the correct folder must be named explicitly and its remote verified before
+    use. See the next bullet for how.
+  - Never fall back to a predecessor folder.
+  - Documentation cites the repositories by name and commit (`bng-fe@<sha>:<path>`, `bng-be@<sha>:<path>`), never
+    by an absolute path.
 - No committed file may contain a developer's absolute path.
 - If your layout differs, don't edit shared files. Do one of the following instead:
   - tell Claude the location at the start of the session; or
@@ -69,8 +92,8 @@
 
 | Developer | Parent folder | Status |
 |---|---|---|
-| Orlando | `C:\Users\Orlando\OneDrive\Documents\ZapZone` | All three repositories confirmed at the folder names above (2026-11-26) |
-| Co-developer | `C:\Users\User\Code\zapzone` | Parent folder confirmed by the team; repository folder names **assumed** to match, not verified |
+| Orlando | `C:\Users\Orlando\OneDrive\Documents\ZapZone` | Mobile, `zapzone-bng-fe` and `zapzone-bng-be` confirmed at the folder names above, with matching remotes (2026-12-24). The predecessors `zappoint` and `zapzone-backend` are also present. |
+| Co-developer | `C:\Users\User\Code\zapzone` | Parent folder confirmed by the team. Replacement folders **not verified**: the `web-a804358` lite spec refers to "sibling `bng-fe` and `bng-be` checkouts", so the folder names may differ from the recommended ones. No rename is needed; name the folders to Claude, or in `~/.claude/CLAUDE.md`, and verify their remotes. |
 
 ## 2. Repository organisation
 
@@ -238,9 +261,15 @@
 - **Established:** many Mobile changes port a Web Admin commit (code comments often cite the Web commit or page).
   Mobile adapts the UI (hubs, sheets, native camera and share) rather than copying desktop layouts.
 - **Established practice for investigation:**
-  1. find the Web Admin page and service in `zappoint`;
-  2. confirm the contract in `zapzone-backend` (route, middleware, controller, validation);
+  1. find the Web Admin page and service in the Web Admin repository (`bng-fe`; recommended folder
+     `zapzone-bng-fe`);
+  2. confirm the contract in the Backend repository (`bng-be`; recommended folder `zapzone-bng-be`): route,
+     middleware, controller, validation;
   3. note any intended Mobile deviation.
+
+  Older specs and docs cite `zappoint` and `zapzone-backend` commits from before the December 2026 repository
+  transition (§1). Read those as historical evidence. To check whether such behaviour still holds, re-verify it in
+  the replacement repositories.
 
   Treat Web code comments that claim parity as **claims to verify**.
 - **Proposed:** record the Web and Backend commit SHAs in SDD specs and lite specs; see the reference format in

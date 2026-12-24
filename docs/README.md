@@ -5,6 +5,10 @@
 > **Status:** Baseline (descriptive)
 > **Last reviewed:** 2026-11-26
 > **Inspected revisions:** Mobile `973d281` (main); Web Admin `zappoint@5de9d9e`; Backend `zapzone-backend@ae877e2`
+> **Repository transition (2026-12-24):** the Web Admin and Backend now live in `github.com/zzdv2/bng-fe` and
+> `github.com/zzdv2/bng-be` (recommended folders `../zapzone-bng-fe` and `../zapzone-bng-be`; identify them by
+> remote). The revisions above are in the predecessor repositories and remain valid historical citations. See the
+> [reference format](#reference-format).
 > **Scope & limitations:** The baseline comes from static source inspection of the revisions above. Nothing in it
 > was verified by running the app on a device. Documentation does not update itself, so code merged after these
 > revisions may differ.
@@ -130,7 +134,14 @@ Implementation status and verification status are **separate**. A module can be 
 ## Reference format
 
 - **Mobile:** repository-relative path plus symbol, e.g. `src/lib/api.ts` (`apiRequest`).
-- **Other repositories:** `zappoint@<sha>:<path>` (`Symbol`) and `zapzone-backend@<sha>:<path>` (`Class::method`).
+- **Other repositories:** `bng-fe@<sha>:<path>` (`Symbol`) for the Web Admin (`github.com/zzdv2/bng-fe`), and
+  `bng-be@<sha>:<path>` (`Class::method`) for the Backend (`github.com/zzdv2/bng-be`).
+- **Historical citations:** `zappoint@<sha>:<path>` and `zapzone-backend@<sha>:<path>` refer to the predecessor
+  repositories, used before the December 2026 repository transition
+  ([DEVELOPMENT_GUIDELINES §1](DEVELOPMENT_GUIDELINES.md)).
+  - Those commits don't exist in the replacement repositories, which began without history from
+    `bng-fe@fdfa8a4` and `bng-be@a3a16fb`.
+  - Keep historical citations as written. Cite the replacement repositories for new evidence.
 - Line numbers are supplementary only, because they drift.
 
 ## Source-of-truth model

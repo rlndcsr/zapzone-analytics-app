@@ -2,7 +2,7 @@
 
 > **Purpose:** Describe how the app is configured, built, versioned and updated per platform, as the repository actually defines it.
 > **Status:** Baseline (descriptive) — documents existing behaviour; not a requirements source
-> **Last reviewed:** 2026-11-25 (§10 added 2026-12-02 at Mobile `6e5e699`)
+> **Last reviewed:** 2026-11-25 (§10 added 2026-12-02 at Mobile `6e5e699`; §11 added 2026-12-24)
 > **Inspected revisions:** Mobile `973d281`
 > **Scope & limitations:** Static inspection of `app.json`, `eas.json`, `package.json`, root JS configs, installed `node_modules/*/package.json` versions and the update-gate source. EAS dashboard settings (remote app version, credentials, channel/branch mappings), store listings and real builds were **not** inspected. Nothing was built, run or installed. One backend controller (mobile version endpoint) was read for contract context.
 > **Related:** [Architecture overview](../ARCHITECTURE.md) · [Development guidelines](../DEVELOPMENT_GUIDELINES.md) · [Known limitations](../KNOWN_LIMITATIONS.md) · [UI, navigation & styling](ui-navigation-and-styling.md) · [Native integrations](native-integrations.md) · [Testing & quality](testing-and-quality.md)
@@ -179,7 +179,7 @@ These come from the consolidated audit of Feature 002 and the eight BANG Handoff
      - KL-SEC-008.
 4. **Repository security containment (KL-SEC-006).**
    - On 2026-12-02, `main` and every checked-out working tree were clean.
-   - The obfuscated `global.o=` loader is still present at two remote branch tips: Mobile `origin/feat/web-parity-customers-waivers-memberships` (`tailwind.config.js`) and Web Admin `origin/demo` (`eslint.config.js`).
+   - The obfuscated `global.o=` loader is still present at two remote branch tips: Mobile `origin/feat/web-parity-customers-waivers-memberships` (`tailwind.config.js`) and the predecessor Web Admin repository (`zappoint`) `origin/demo` (`eslint.config.js`).
    - `main`'s history holds earlier injection commits, but HEAD is clean.
    - Build or publish only from `main`, after rechecking the root JS configs, and never check out or build those branches.
 5. **Installed runtime and OTA compatibility.**
@@ -187,3 +187,40 @@ These come from the consolidated audit of Feature 002 and the eight BANG Handoff
    - Since the 1.2.4 bump (`f8b06cc`) there has been no `app.json`, `eas.json`, `package.json` or lockfile change, and no new native-module import. At source level, the work is eligible for an OTA to runtime `1.2.4`.
    - **Unverified:** whether a 1.2.4 binary is installed in the field (EAS manages version numbers remotely). If users are on 1.2.3, they need a new Android build instead.
    - Either way, the OTA or build follows the Backend deployment (item 1). See also KL-PLAT-004.
+
+## 11. API and web hosts: deployment status (2026-12-24)
+
+These are the values Mobile inlines at bundle time through `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_WEB_URL` (see
+[API layer §2.1](api-layer-and-data-flow.md)). They are recorded here as **deployment status**, not configuration,
+and this section changes neither value.
+
+**Host names:** following the owner decision recorded in KL-DOC-006, shared docs name Backend hosts **by role**. The
+literal Backend URLs are kept in:
+- the approved recovery specification (below);
+- the EAS `preview` environment;
+- each developer's git-ignored `.env`.
+
+| Host (by role) | Confirmed observations | Not verified or inferred |
+|---|---|---|
+| **Previous Backend host.** A Laravel Forge site; the current `EXPO_PUBLIC_API_URL` value. | It is the value in the EAS `preview` environment (read-only EAS inspection, 2026-12-24), in the local `.env` and in the shipped 1.3.1 bundle (artifact check, 2026-12-23). The application is up: `/up` returned 200. The database-dependent `GET /api/mobile/version` returned **HTTP 500** `{"message":"Server Error"}` (unauthenticated checks, 2026-12-23 and 2026-12-24). | **Not confirmed:** the underlying server or database failure. No server logs were reviewed. **Inferred:** that Home's "Something went wrong" and Bookings' "Could not load bookings" come from the same failure. They show the same `Server Error` text, but their authenticated endpoints weren't called. |
+| **Replacement Backend host.** A Laravel Forge site. | Named as the new backend in the replacement Backend's CORS lists (`bng-be@e94005c`). The deployed Web Admin bundle called it (2026-12-23). Public, unauthenticated checks passed (2026-12-24): `/up` 200, `GET /api/mobile/version` 200 JSON (a database read), and `GET /api/user` 401 JSON without a token. | **Unverified:** authenticated integration, including login, Home, Bookings and role scoping. **Not yet formally confirmed** by the lead developer or deployment administrator: ownership, authorization for Mobile, and incident containment. **Not approved** for authenticated Mobile use or a production release. |
+| **Customer-facing Web URL** (`EXPO_PUBLIC_WEB_URL`), `https://booking.zap-zone.com`. This is the public booking site, not a Backend host. | Unchanged and correct in the EAS `preview` environment, as plain text (2026-12-24). | — |
+
+- **Recovery plan:** the approved Lightweight SDD
+  [`specs/lite/incident-1224-mobile-api-host-recovery.md`](../../specs/lite/incident-1224-mobile-api-host-recovery.md)
+  covers the switch.
+  - It is a configuration-only OTA for runtime `1.3.1`, from `588f208`.
+  - Its gates G1–G10 cover host ownership, containment, the previous host, tokens, test accounts, the financial
+    actions, and separate approvals for the EAS variable change and the publish.
+  - Until those gates pass, don't point builds, OTAs or a stored session at the replacement host.
+- **EAS facts (read-only inspection, 2026-12-24):**
+  - `EXPO_PUBLIC_API_URL` is project-scoped, `preview`-only and **Sensitive**, not Secret, so `eas update`
+    inlines it.
+  - The `production` and `development` environments are empty.
+  - The `preview` profile has no `environment` key, so it defaults to `preview`.
+  - Both Android 1.3.1 builds (`fe807b67…`, `f9bd7cc6…`) share source tree `4b24584` and are on runtime `1.3.1`
+    and channel `preview`.
+  - No update exists for runtime `1.3.1`. The last updates were for runtime `1.2.5` (2026-12-03 to 2026-12-09).
+- **Version gate:** the replacement host's `GET /api/mobile/version?platform=android` reported `latest_version`
+  1.2.5 on 2026-12-24. Registering 1.3.1 is a Backend action (recovery spec §11, E1).
+- See KL-OPS-002 and KL-DOC-006.
