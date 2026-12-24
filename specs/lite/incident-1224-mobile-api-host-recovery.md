@@ -13,8 +13,9 @@ configuration, API contract usage and session behaviour can't be Direct maintena
 **Amendment 1 (2026-12-24, approved):** the release also hides the unavailable refund and void actions. See §15, which
 takes precedence wherever an earlier section says "configuration-only" or "unchanged source".
 
-**Progress:** Increments A (admin testing only), B and C are done. The Increment C export is superseded (§15.6). Nothing
-has been published.
+**Progress:** Increments A (admin testing only), B and C are done. The Increment C export is superseded (§15.6).
+**Published 2026-12-24 17:02 (UTC+8):** `dist-recovery-1.3.1-r2` from `d87b069`, Android, runtime 1.3.1, `preview`, 100%,
+update group `0511ab1c-5b5c-4bde-b008-62697d25e043`. Delivery to an installed app (Increments D.3 and E) is not yet verified.
 
 **Release classification (Principle VIII):** JavaScript-only OTA. The bundle is built from `588f208` plus one reviewed
 commit (§15), with the inlined `EXPO_PUBLIC_API_URL` changed. Android only, runtime `1.3.1`, channel
@@ -704,19 +705,32 @@ One commit on top of `588f208`, four files:
 | Gate | Status, 2026-12-24 |
 |---|---|
 | G1, G2 | Confirmed. The developer states they hold independent authority for these decisions. No lead developer or deployment administrator sign-off is claimed. |
-| G3 | Confirmed: the previous Backend is decommissioned and contained. **Contradicted by observation:** on 2026-12-24, after that confirmation, the host still answered an unauthenticated `/up` with 200. Installed apps still send valid tokens to it. **Open:** who controls the server, and proof that the hostname can't be reassigned. |
-| G4 | Confirmed: existing tokens were migrated and remain valid. Not runtime-tested (AC-11). |
+| G3 | Confirmed by the developer: contained, and the organization keeps control of the hostname. Not independently verified. Earlier the same day the host still answered unauthenticated requests. |
+| G4 | **Revised again:** existing tokens are kept. Revocation is **deferred, not done**, as a security follow-up. The developer explicitly accepts the residual risk: tokens sent to the previous host may have been exposed, they have no expiry, and past exposure is not ruled out. Existing-session behaviour (AC-11, tokens carried over) is checked after publication. |
 | G5 | Confirmed for the admin account only. Location manager, attendant and company isolation (AC-3) are not tested. |
 | G7 | Decided: hide the actions. Satisfied when §15.5 is complete. |
 | G8 | Approved and applied. |
-| G9 | Open. 100% is the stated preference; the final bundle still needs approval. |
+| G9 | Approved: 100%, export `dist-recovery-1.3.1-r2` from `d87b069` only. |
+
+**Deferred, not passed:** location manager, attendant and company isolation checks on a device (AC-3), until after the
+recovery. The developer confirms a single-company deployment.
+
+**Separate Backend security follow-up, not part of this recovery:** missing company checks recorded as KL-ANALYTICS-002,
+KL-PRICE-010, KL-PKG-021, KL-PKG-022, KL-MEMBER-002 and KL-PAYMENT-002 (still present in `bng-be@7ecd4a3`). They must be
+fixed before a second company uses the deployment. Also open: revoke the tokens issued before the migration, and give
+staff login tokens an expiry (`config/sanctum.php` sets none).
+
+**Passwords:** anyone who tried to sign in on the previous host during the outage changes their password, unless its
+exposure is ruled out. Nobody enters credentials until the app has applied the update.
 
 ### 15.5 Revised G7 (replaces the four conditions in §11.2)
 
 1. AC-13 and AC-14 pass.
 2. Staff have been told that refunds and voids are unavailable in the app, what to do instead, and that Delete Payment
-   does not return money.
-3. A named owner is responsible for restoring the actions. **[Owner to be named]**
+   does not return money. **The developer confirms the notice was sent, 2026-12-24.**
+
+A dedicated restoration owner is **not required** (product decision, 2026-12-24). Mobile follows the Backend and Web Admin
+(§15.7).
 
 Confirmation of the deployed routes is recommended but no longer blocks publication.
 
@@ -732,5 +746,6 @@ Confirmation of the deployed routes is recommended but no longer blocks publicat
 
 ### 15.7 Restoring refunds and voids later
 
-Needs the Backend routes back, the Web switches on, and Mobile's manual refund fixed first (KL-PAYMENT-009: the required
+Mobile keeps these actions hidden until the Backend and Web Admin support them again. Restoring them is then a normal Web
+Admin parity task, not a separate initiative. It needs the Backend routes back, the Web switches on, and Mobile's manual refund fixed first (KL-PAYMENT-009: the required
 `notes` is not sent).
