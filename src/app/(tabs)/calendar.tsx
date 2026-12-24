@@ -11,7 +11,9 @@ import {
 import { router, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BookingDetailSheet } from "../../components/ui/BookingDetailSheet";
+import { BlockedDayBanner } from "../../components/ui/BlockedDayBanner";
 import { BottomSheet } from "../../components/ui/BottomSheet";
+import { blockBookingRoute } from "../../lib/calendar/blockedDay";
 import { CalendarCustomerSearch } from "../../components/ui/CalendarCustomerSearch";
 import { CalendarCategoryTabs } from "../../components/ui/CalendarCategoryTabs";
 import { DashboardHeader } from "../../components/ui/DashboardHeader";
@@ -2351,6 +2353,29 @@ const Calendar = () => {
                     {dayBookings.length === 1 ? "booking" : "bookings"}
                   </Text>
                 </View>
+
+                {/* The web grid's "Blocked on this day" banner. The window is
+                    only trusted once it is for the day on screen. */}
+                <BlockedDayBanner
+                  periods={
+                    scheduleWindow?.date === startDate
+                      ? scheduleWindow.blocked_periods
+                      : null
+                  }
+                  className="border-b"
+                  onBook={
+                    isPastDate
+                      ? undefined
+                      : (kind, locationId) =>
+                          router.push(
+                            blockBookingRoute(
+                              kind,
+                              locationId ?? scheduleWindow?.location_id ?? null,
+                              startDate,
+                            ),
+                          )
+                  }
+                />
 
                 {dayOverlapSummary.length > 0 && (() => {
                   const doubleBooked = dayOverlapSummary.filter((r) => r.overlapMinutes > 0);

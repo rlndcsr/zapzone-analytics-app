@@ -43,6 +43,22 @@ export type SchedulePackageWindow = {
   room_ids: number[];
 };
 
+/** An availability block on the day (backend DayOffPresenter). */
+export type ScheduleBlockedPeriod = {
+  id: number;
+  location_id?: number | null;
+  location_name?: string | null;
+  date?: string | null;
+  occurrence_date?: string | null;
+  window_label: string;
+  /** "rooms" | "attractions" | "events" | "mixed" | anything else = whole location/packages */
+  scope?: string | null;
+  scope_label: string;
+  reason: string | null;
+  group_name: string | null;
+  set_by?: { name: string } | null;
+};
+
 export type ScheduleDayWindow = {
   date: string;
   weekday: string;
@@ -52,6 +68,8 @@ export type ScheduleDayWindow = {
   interval_minutes: number;
   has_schedule: boolean;
   location_closed: boolean;
+  /** The day's availability blocks — the web grid's red "Blocked on this day" banner. */
+  blocked_periods?: ScheduleBlockedPeriod[];
   rooms: ScheduleRoomWindow[];
   packages: SchedulePackageWindow[];
 };

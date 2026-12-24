@@ -20,7 +20,9 @@ import {
   BookingSummaryPopup,
   type BookingSummary,
 } from "../../components/ui/BookingSummaryPopup";
+import { BlockedDayBanner } from "../../components/ui/BlockedDayBanner";
 import { BottomSheet } from "../../components/ui/BottomSheet";
+import { blockBookingRoute } from "../../lib/calendar/blockedDay";
 import { LocationWorkspaceSelector } from "../../components/ui/LocationWorkspaceSelector";
 import { BookingCellBody } from "../../components/ui/BookingCellBody";
 import {
@@ -2979,6 +2981,27 @@ const SpaceScheduleScreen = () => {
           </Text>
           <Text className="text-red-500 text-sm mt-1">{error}</Text>
         </View>
+      )}
+
+      {/* The web's "Blocked on this day" banner, only once the window is for
+          the day on screen. */}
+      {!loading && !windowLoading && (
+        <BlockedDayBanner
+          periods={dayWindow?.date === selectedKey ? dayWindow.blocked_periods : null}
+          className="border-b"
+          onBook={
+            isPastDate
+              ? undefined
+              : (kind, locationId) =>
+                  router.push(
+                    blockBookingRoute(
+                      kind,
+                      locationId ?? effectiveLocationId ?? dayWindow?.location_id ?? null,
+                      selectedKey,
+                    ),
+                  )
+          }
+        />
       )}
 
       {/* Body */}
