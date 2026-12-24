@@ -1,4 +1,12 @@
 import { apiRequest } from "../lib/api";
+import {
+  benefitRequestBody,
+  type BenefitForm,
+  type BenefitScopeType,
+  type BenefitType,
+  type BenefitValueMode,
+  type PlanBenefit,
+} from "../lib/memberships/planBenefits";
 import { fetchAllPages, uniqueById } from "../lib/fetchAllPages";
 
 /** Billing cadence, mirrored from the backend `billing_cycle`. */
@@ -248,158 +256,82 @@ export async function deletePlan(token: string, id: number): Promise<void> {
   await apiRequest(`/api/membership-plans/${id}`, { method: "DELETE", token });
 }
 
-/** The benefit kinds the backend accepts (mirrors its Rule::in list). */
-export type BenefitType =
-  | "package_discount"
-  | "attraction_discount"
-  | "event_discount"
-  | "addon_discount"
-  | "free_entry_pass"
-  | "guest_pass"
-  | "priority_booking"
-  | "member_only_access"
-  | "birthday_reward";
+/* Enforceable plan benefits — the form rules live in lib/memberships/planBenefits. */
 
-/** How a benefit's value is expressed (mirrors the backend value modes). */
-export type ValueMode = "percent" | "fixed" | "free" | "count" | "flag";
-
-/**
- * The value modes each benefit type allows — kept in sync with the backend's
- * VALUE_MODE_MATRIX so the Add-benefit form can only build valid payloads.
- * scope_type "any" is valid for every type, so the mobile form fixes it to
- * "any" and skips per-item target selection (that lives on the web).
- */
-export const BENEFIT_TYPES: { value: BenefitType; label: string; modes: ValueMode[] }[] = [
-  { value: "package_discount", label: "Package discount", modes: ["percent", "fixed", "free"] },
-  { value: "attraction_discount", label: "Attraction discount", modes: ["percent", "fixed", "free"] },
-  { value: "event_discount", label: "Event discount", modes: ["percent", "fixed", "free"] },
-  { value: "addon_discount", label: "Add-on discount", modes: ["percent", "fixed", "free"] },
-  { value: "free_entry_pass", label: "Free entry pass", modes: ["count"] },
-  { value: "guest_pass", label: "Guest pass", modes: ["count"] },
-  { value: "priority_booking", label: "Priority booking", modes: ["flag"] },
-  { value: "member_only_access", label: "Member-only access", modes: ["flag"] },
-  { value: "birthday_reward", label: "Birthday reward", modes: ["free", "percent", "fixed", "count"] },
-];
-
-export const VALUE_MODE_LABELS: Record<ValueMode, string> = {
-  percent: "% off",
-  fixed: "$ off",
-  free: "Free",
-  count: "Quantity",
-  flag: "Enabled",
+const toInt = (v: unknown): number | null => {
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) ? Math.trunc(n) : null;
 };
 
-/** A benefit attached to a plan, flattened for the benefits panel. */
-export type PlanBenefit = {
-  id: number;
-  label: string;
-  type: string;
-  active: boolean;
-  detail: string | null;
-};
-
-type RawBenefit = {
-  id: number;
-  label?: string | null;
-  benefit_type?: string | null;
-  value_mode?: ValueMode | null;
-  value?: number | string | null;
-  period?: string | null;
-  is_active?: boolean | null;
-  [key: string]: unknown;
-};
-
-/** Title-case a snake_case benefit_type like "package_discount" → "Package Discount". */
-function humanizeType(type: string | null | undefined): string {
-  if (!type) return "Benefit";
-  return type
-    .split("_")
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
-    .join(" ");
+/** One benefit off the API, with numbers and flags normalized (Laravel may send strings). */
+function normalizeBenefit(raw: Record<string, unknown>): PlanBenefit {
+  const ids = Array.isArray(raw.scope_ids)
+    ? (raw.scope_ids as unknown[]).map(toInt).filter((n): n is number => n != null)
+    : [];
+  const targets = Array.isArray(raw.scope_targets)
+    ? (raw.scope_targets as Record<string, unknown>[])
+        .filter((t) => t && toInt(t.id) != null)
+        .map((t) => ({ id: toInt(t.id) as number, name: String(t.name ?? `#${t.id}`) }))
+    : [];
+  return {
+    id: toInt(raw.id) as number,
+    benefit_type: raw.benefit_type as BenefitType,
+    label: typeof raw.label === "string" ? raw.label : null,
+    scope_type: (raw.scope_type as BenefitScopeType) ?? "any",
+    scope_id: toInt(raw.scope_id),
+    scope_ids: ids.length > 0 ? ids : null,
+    scope_category: typeof raw.scope_category === "string" ? raw.scope_category : null,
+    value_mode: (raw.value_mode as BenefitValueMode) ?? "percent",
+    value: (raw.value as number | string) ?? 0,
+    period: typeof raw.period === "string" ? raw.period : null,
+    max_redemptions: toInt(raw.max_redemptions),
+    priority: toInt(raw.priority) ?? 0,
+    is_stackable: !!raw.is_stackable,
+    is_active: raw.is_active !== false && raw.is_active !== 0,
+    requires_manual_redemption: !!raw.requires_manual_redemption,
+    scope_targets: targets,
+  };
 }
 
-/** A short human value like "20% off" / "$5 off" / "3 included" for a benefit. */
-function benefitDetail(b: RawBenefit): string | null {
-  const value = b.value != null ? Number(b.value) : null;
-  switch (b.value_mode) {
-    case "percent":
-      return value ? `${value}% off` : "% off";
-    case "fixed":
-      return value ? `$${value.toFixed(2)} off` : "$ off";
-    case "free":
-      return "Free";
-    case "count":
-      return value ? `${value} included` : null;
-    case "flag":
-      return "Enabled";
-    default:
-      return null;
-  }
-}
-
-/** GET /api/membership-plans/{id}/benefits — the plan's configured benefits. */
+/** GET /api/membership-plans/{id}/benefits — the plan's enforceable benefits. */
 export async function fetchPlanBenefits(
   token: string,
   planId: number,
 ): Promise<PlanBenefit[]> {
-  const res = await apiRequest<{ data?: RawBenefit[] }>(
+  const res = await apiRequest<{ data?: Record<string, unknown>[] }>(
     `/api/membership-plans/${planId}/benefits`,
     { token },
   );
-  const list = Array.isArray(res.data) ? res.data : [];
+  const list = Array.isArray(res?.data) ? res.data : [];
   return list
-    .filter((b): b is RawBenefit => !!b && typeof b.id === "number")
-    .map((b) => ({
-      id: b.id,
-      label: b.label?.trim() || humanizeType(b.benefit_type),
-      type: humanizeType(b.benefit_type),
-      active: b.is_active !== false,
-      detail: benefitDetail(b),
-    }));
+    .filter((b) => !!b && toInt(b.id) != null)
+    .map(normalizeBenefit);
 }
 
-/** Where a benefit applies. "any" covers every item of the benefit's type. */
-export type ScopeType = "any" | "package" | "attraction" | "event" | "addon" | "location";
-
-export type CreateBenefitPayload = {
-  benefitType: BenefitType;
-  label?: string;
-  valueMode: ValueMode;
-  value: number;
-  /** "any" or a specific target type (package/attraction/event/addon/location). */
-  scopeType: ScopeType;
-  /** The specific target id when scopeType isn't "any"; null otherwise. */
-  scopeId: number | null;
-  /** Redemption cap per the benefit's period; null = unlimited. */
-  maxRedemptions: number | null;
-  priority: number;
-  isStackable: boolean;
-  requiresManualRedemption: boolean;
-  isActive: boolean;
-};
-
-/** POST /api/membership-plans/{id}/benefits — create an enforceable benefit. */
+/** POST /api/membership-plans/{id}/benefits — the whole form, as the web sends it. */
 export async function createBenefit(
   token: string,
   planId: number,
-  payload: CreateBenefitPayload,
+  form: BenefitForm,
 ): Promise<void> {
   await apiRequest(`/api/membership-plans/${planId}/benefits`, {
     method: "POST",
     token,
-    body: {
-      benefit_type: payload.benefitType,
-      label: payload.label || null,
-      scope_type: payload.scopeType,
-      scope_id: payload.scopeType === "any" ? null : payload.scopeId,
-      value_mode: payload.valueMode,
-      value: payload.value,
-      max_redemptions: payload.maxRedemptions,
-      priority: payload.priority,
-      is_stackable: payload.isStackable,
-      requires_manual_redemption: payload.requiresManualRedemption,
-      is_active: payload.isActive,
-    },
+    body: benefitRequestBody(form),
+  });
+}
+
+/** PUT /api/membership-plans/{planId}/benefits/{benefitId}. */
+export async function updateBenefit(
+  token: string,
+  planId: number,
+  benefitId: number,
+  form: BenefitForm,
+): Promise<void> {
+  await apiRequest(`/api/membership-plans/${planId}/benefits/${benefitId}`, {
+    method: "PUT",
+    token,
+    body: benefitRequestBody(form),
   });
 }
 

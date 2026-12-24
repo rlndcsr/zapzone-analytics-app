@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import { Sparkles } from "lucide-react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -54,8 +55,8 @@ import { fetchAttractions } from "../../services/attractionsService";
 import { fetchEvents } from "../../services/eventsService";
 import { fetchLocations, type LocationOption } from "../../services/locationsService";
 import { fetchPackages } from "../../services/packagesService";
+import { fetchCategories } from "../../services/categoriesService";
 import {
-  BENEFIT_TYPES,
   createBenefit,
   deleteBenefit,
   deletePlan,
@@ -63,18 +64,47 @@ import {
   fetchPlanBenefits,
   savePlan,
   togglePlanStatus,
-  VALUE_MODE_LABELS,
-  type BenefitType,
+  updateBenefit,
   type BillingAccount,
   type BillingCycle,
   type CancellationMode,
   type LocationAccessMode,
   type MembershipPlanRow,
-  type PlanBenefit,
-  type ScopeType,
   type UsageType,
-  type ValueMode,
 } from "../../services/membershipPlansService";
+import {
+  BENEFIT_TYPES,
+  benefitFormError,
+  benefitTypeTitle,
+  clampValue,
+  describeBenefit,
+  EMPTY_BENEFIT_FORM,
+  formFromBenefit,
+  intOrNull as benefitIntOrNull,
+  isTargetScope,
+  normalizePeriod,
+  PERIODS,
+  scopeOptionsFor,
+  scopeTargetLabel,
+  showsMaxRedemptions,
+  showsPeriod,
+  targetSelectionSummary,
+  valueLabelFor,
+  valueModeHasValue,
+  valueModeOptionsFor,
+  withBenefitType,
+  withScopeType,
+  withTargetToggled,
+  withValueMode,
+  type BenefitForm,
+  type BenefitPeriod,
+  type BenefitScopeType,
+  type BenefitType,
+  type BenefitValueMode,
+  type PlanBenefit,
+  type ScopeOption,
+  type ScopeTargetType,
+} from "../../lib/memberships/planBenefits";
 
 const PRIMARY = "#0644C7";
 
@@ -139,55 +169,6 @@ function intFieldError(
 function toDateInput(v: string | null | undefined): string {
   if (!v) return "";
   return v.length >= 10 ? v.slice(0, 10) : v;
-}
-
-/** A specific benefit target scope (the "any" scope needs no catalog). */
-type TargetScope = Exclude<ScopeType, "any">;
-
-/**
- * Which target catalog each benefit type scopes to. null = the benefit only
- * supports "any" (no per-item selector), matching the backend SCOPE_MATRIX.
- */
-const BENEFIT_TARGET_SCOPE: Record<BenefitType, TargetScope | null> = {
-  package_discount: "package",
-  attraction_discount: "attraction",
-  event_discount: "event",
-  addon_discount: "addon",
-  free_entry_pass: "attraction",
-  guest_pass: "attraction",
-  priority_booking: null,
-  member_only_access: "location",
-  birthday_reward: null,
-};
-
-const ALL_TARGETS_LABEL: Record<TargetScope, string> = {
-  package: "All packages",
-  attraction: "All attractions",
-  event: "All events",
-  addon: "All add-ons",
-  location: "All locations",
-};
-
-/** Fetch the selectable targets for a benefit scope, normalized to {id,name}. */
-async function fetchBenefitTargets(
-  scope: TargetScope,
-  token: string,
-  userId: number,
-): Promise<{ id: number; name: string }[]> {
-  const strip = (rows: { id: number; name: string }[]) =>
-    rows.map((r) => ({ id: r.id, name: r.name }));
-  switch (scope) {
-    case "package":
-      return strip(await fetchPackages({ token, userId }));
-    case "attraction":
-      return strip(await fetchAttractions({ token, userId }));
-    case "event":
-      return strip(await fetchEvents({ token, userId }));
-    case "addon":
-      return strip(await fetchAddOns({ token, userId }));
-    case "location":
-      return await fetchLocations(token);
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -800,7 +781,11 @@ const MembershipPlans = () => {
       />
 
       {/* Enforceable benefits */}
-      <BenefitsSheet plan={benefitsPlan} onClose={() => setBenefitsPlan(null)} />
+      <BenefitsSheet
+        plan={benefitsPlan}
+        canManage={canManage}
+        onClose={() => setBenefitsPlan(null)}
+      />
     </View>
   );
 };
@@ -1302,39 +1287,172 @@ function PlanFormSheet({
 }
 
 /* ------------------------------------------------------------------ */
-/* Enforceable benefits                                                */
+/* Enforceable benefits (web parity: PlanBenefitsManager.tsx)          */
 /* ------------------------------------------------------------------ */
+
+type ScopeCatalog = Record<ScopeTargetType, ScopeOption[]>;
+
+const EMPTY_CATALOG: ScopeCatalog = {
+  package: [],
+  attraction: [],
+  event: [],
+  addon: [],
+  location: [],
+};
+
+/** A plan's parent id, however the API typed it. */
+const planIdOf = (v: unknown): number | null => {
+  const n = Number(v);
+  return v != null && v !== "" && Number.isInteger(n) && n > 0 ? n : null;
+};
+
+/**
+ * Everything a benefit can target, loaded once when the sheet opens — the web
+ * loads the same five catalogs plus categories up front. A catalog that fails
+ * stays empty rather than blocking the others.
+ */
+async function fetchBenefitCatalog(
+  token: string,
+  userId: number,
+): Promise<{ catalog: ScopeCatalog; categories: string[] }> {
+  const withLocation = (rows: { id: number; name: string; locationName?: string }[]) =>
+    rows.map((r) => ({ id: r.id, name: r.name, locationName: r.locationName || null }));
+  const [pk, at, ev, ad, lo, ca] = await Promise.allSettled([
+    fetchPackages({ token, userId }),
+    fetchAttractions({ token, userId }),
+    fetchEvents({ token, userId }),
+    fetchAddOns({ token, userId }),
+    fetchLocations(token),
+    fetchCategories(token),
+  ]);
+  return {
+    catalog: {
+      package: pk.status === "fulfilled" ? withLocation(pk.value) : [],
+      attraction: at.status === "fulfilled" ? withLocation(at.value) : [],
+      event: ev.status === "fulfilled" ? withLocation(ev.value) : [],
+      addon: ad.status === "fulfilled" ? withLocation(ad.value) : [],
+      location:
+        lo.status === "fulfilled" ? lo.value.map((l) => ({ id: l.id, name: l.name })) : [],
+    },
+    categories:
+      ca.status === "fulfilled"
+        ? Array.from(new Set(ca.value.map((c) => c.name).filter(Boolean)))
+        : [],
+  };
+}
+
+/** The web's InfoTooltip: a small (i) that explains the field on tap. */
+function InfoTip({ title, content }: { title: string; content: string }) {
+  return (
+    <Pressable
+      onPress={() => Alert.alert(title, content)}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={`About ${title}`}
+    >
+      <Feather name="info" size={13} color="#6B7280" />
+    </Pressable>
+  );
+}
+
+/** A field label with the web's optional info icon beside it. */
+function BenefitLabel({ text, info }: { text: string; info?: string }) {
+  return (
+    <View className="flex-row items-center gap-1 mb-1.5">
+      <Text className="text-xs font-medium text-gray-800 dark:text-gray-200">{text}</Text>
+      {info ? <InfoTip title={text} content={info} /> : null}
+    </View>
+  );
+}
+
+/** One cell of the web's two-column form grid (`sm:grid-cols-2`); `full` spans both. */
+function GridCell({ full, children }: { full?: boolean; children: React.ReactNode }) {
+  return <View style={{ width: full ? "100%" : "48%" }}>{children}</View>;
+}
+
+/** A row's small tag — STACKABLE / MANUAL / INACTIVE. */
+function RowTag({ text, tone }: { text: string; tone: "gray" | "amber" | "red" }) {
+  const cls =
+    tone === "amber"
+      ? "text-amber-600 bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.5 rounded"
+      : tone === "red"
+        ? "text-red-400"
+        : "text-gray-400";
+  return <Text className={`text-[10px] uppercase ${cls}`}>{text}</Text>;
+}
+
+/** A checkbox with the web's (i) after its label. */
+function CheckboxWithInfo({
+  label,
+  info,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  info: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  // Drawn here rather than through CheckboxRow, whose flex-1 label would
+  // measure to nothing when the row is sized by its content.
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <Pressable
+        onPress={onToggle}
+        className="flex-row items-center gap-2.5 flex-shrink"
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked }}
+      >
+        <View
+          className={`w-5 h-5 rounded border items-center justify-center ${
+            checked
+              ? "bg-[#0644C7] border-[#0644C7]"
+              : "bg-white dark:bg-neutral-900 border-gray-300 dark:border-neutral-700"
+          }`}
+        >
+          {checked && <Feather name="check" size={13} color="#FFFFFF" />}
+        </View>
+        <Text className="flex-shrink text-sm font-medium text-gray-700 dark:text-gray-200">
+          {label}
+        </Text>
+      </Pressable>
+      <InfoTip title={label} content={info} />
+    </View>
+  );
+}
 
 function BenefitsSheet({
   plan,
+  canManage,
   onClose,
 }: {
   plan: MembershipPlanRow | null;
+  canManage: boolean;
   onClose: () => void;
 }) {
   const [benefits, setBenefits] = useState<PlanBenefit[]>([]);
+  const [inherited, setInherited] = useState<PlanBenefit[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shownName, setShownName] = useState("");
+  const [inheritsId, setInheritsId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  // Inline "Add benefit" form.
-  const [adding, setAdding] = useState(false);
-  const [bType, setBType] = useState<BenefitType>("package_discount");
-  const [bLabel, setBLabel] = useState("");
-  const [bMode, setBMode] = useState<ValueMode>("percent");
-  const [bValue, setBValue] = useState("");
-  const [bActive, setBActive] = useState(true);
-  const [scopeSel, setScopeSel] = useState<string>("any");
-  const [targets, setTargets] = useState<{ id: number; name: string }[]>([]);
-  const [targetsLoading, setTargetsLoading] = useState(false);
-  const [maxRedemptions, setMaxRedemptions] = useState("");
-  const [priority, setPriority] = useState("0");
-  const [isStackable, setIsStackable] = useState(false);
-  const [manualRedemption, setManualRedemption] = useState(false);
-  const [savingBenefit, setSavingBenefit] = useState(false);
+  const [catalog, setCatalog] = useState<ScopeCatalog>(EMPTY_CATALOG);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState<BenefitForm>(EMPTY_BENEFIT_FORM);
+  // The number inputs hold text while typing; the form holds the parsed values.
+  const [valueText, setValueText] = useState(String(EMPTY_BENEFIT_FORM.value));
+  const [maxText, setMaxText] = useState("");
+  const [priorityText, setPriorityText] = useState("0");
+  const [saving, setSaving] = useState(false);
 
   const planId = plan?.id ?? null;
+  const parentId = plan ? planIdOf(plan.raw.inherits_plan_id) : null;
 
   const load = useCallback(async () => {
     const token = getToken();
@@ -1342,155 +1460,141 @@ function BenefitsSheet({
     setLoading(true);
     setError(null);
     try {
-      setBenefits(await fetchPlanBenefits(token, planId));
+      const [own, parent] = await Promise.all([
+        fetchPlanBenefits(token, planId),
+        parentId != null
+          ? fetchPlanBenefits(token, parentId)
+          : Promise.resolve([] as PlanBenefit[]),
+      ]);
+      setBenefits(own);
+      setInherited(parent);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load benefits");
     } finally {
       setLoading(false);
     }
-  }, [planId]);
+  }, [planId, parentId]);
 
   useEffect(() => {
     if (!plan) return;
     setShownName(plan.name);
-    setAdding(false);
+    setInheritsId(parentId);
+    setShowForm(false);
+    setEditingId(null);
     setBenefits([]);
+    setInherited([]);
     load();
-  }, [plan, load]);
+  }, [plan, parentId, load]);
 
-  // Keep value_mode valid for the chosen benefit type.
-  const typeSpec = BENEFIT_TYPES.find((t) => t.value === bType) ?? BENEFIT_TYPES[0];
-  const modeNeedsValue = bMode === "percent" || bMode === "fixed" || bMode === "count";
-  const valueNum = Number(bValue);
-  const valueValid = !modeNeedsValue || (bValue.trim() !== "" && valueNum >= 0);
-
-  const benefitFormError = (): string | null => {
-    if (modeNeedsValue) {
-      if (!Number.isFinite(valueNum) || valueNum < 0)
-        return "Value must be 0 or more";
-      if (bMode === "percent" && valueNum > 100)
-        return "Percent off cannot exceed 100";
-      if (bMode === "count" && (valueNum < 1 || !Number.isInteger(valueNum)))
-        return "Number of passes must be a whole number of at least 1";
-    }
-    return (
-      intFieldError("Max redemptions", maxRedemptions, 1) ??
-      intFieldError("Priority", priority, 0)
-    );
-  };
-  const targetScope = BENEFIT_TARGET_SCOPE[bType];
-
-  // Load the "Applies to" catalog for the chosen benefit type while the add form
-  // is open. Types with no target scope (priority booking, birthday reward) skip.
+  // The target catalogs, once per opening of the sheet.
   useEffect(() => {
-    if (!adding) return;
-    const scope = BENEFIT_TARGET_SCOPE[bType];
-    if (!scope) {
-      setTargets([]);
-      return;
-    }
+    if (planId == null) return;
     const token = getToken();
     if (!token) return;
     let active = true;
-    setTargetsLoading(true);
-    fetchBenefitTargets(scope, token, getCurrentUser()?.id ?? 0)
-      .then((t) => active && setTargets(t))
-      .catch(() => active && setTargets([]))
+    setCatalogLoading(true);
+    fetchBenefitCatalog(token, getCurrentUser()?.id ?? 0)
+      .then((result) => {
+        if (!active) return;
+        setCatalog(result.catalog);
+        setCategories(result.categories);
+      })
       .finally(() => {
-        if (active) setTargetsLoading(false);
+        if (active) setCatalogLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [adding, bType]);
+  }, [planId]);
 
-  const startAdd = () => {
-    setBType("package_discount");
-    setBLabel("");
-    setBMode("percent");
-    setBValue("");
-    setScopeSel("any");
-    setMaxRedemptions("");
-    setPriority("0");
-    setIsStackable(false);
-    setManualRedemption(false);
-    setBActive(true);
-    setAdding(true);
+  /** Load a form into the editor, syncing the text inputs to it. */
+  const openForm = (next: BenefitForm, id: number | null) => {
+    setEditingId(id);
+    setForm(next);
+    setValueText(String(next.value));
+    setMaxText(next.max_redemptions != null ? String(next.max_redemptions) : "");
+    setPriorityText(String(next.priority ?? 0));
+    setShowForm(true);
   };
 
-  const onPickType = (value: string | number) => {
-    const next = value as BenefitType;
-    setBType(next);
-    const spec = BENEFIT_TYPES.find((t) => t.value === next);
-    setBMode(spec?.modes[0] ?? "percent");
-    setBValue("");
-    setScopeSel("any"); // scope options change with the type
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
   };
 
-  const handleAdd = async () => {
+  /** Apply a change that may reset the value or the cap, keeping the inputs in step. */
+  const applyForm = (next: BenefitForm) => {
+    if (next.value !== form.value) setValueText(String(next.value));
+    if (next.max_redemptions !== form.max_redemptions) {
+      setMaxText(next.max_redemptions != null ? String(next.max_redemptions) : "");
+    }
+    setForm(next);
+  };
+
+  const onValueText = (text: string) => {
+    if (text.trim() === "") {
+      setValueText("");
+      setForm((f) => ({ ...f, value: 0 }));
+      return;
+    }
+    const raw = Number(text);
+    if (!Number.isFinite(raw)) return; // keep the last good number
+    const clamped = clampValue(form.value_mode, raw);
+    // Leave a half-typed decimal ("12.") alone unless clamping changed it.
+    setValueText(clamped === raw ? text : String(clamped));
+    setForm((f) => ({ ...f, value: clamped }));
+  };
+
+  const onMaxText = (text: string) => {
+    const n = benefitIntOrNull(text, 1);
+    setMaxText(n == null ? "" : String(n));
+    setForm((f) => ({ ...f, max_redemptions: n }));
+  };
+
+  const onPriorityText = (text: string) => {
+    const n = benefitIntOrNull(text, 0);
+    setPriorityText(n == null ? "" : String(n));
+    setForm((f) => ({ ...f, priority: n ?? 0 }));
+  };
+
+  const save = async () => {
     const token = getToken();
-    if (!token || planId == null || !valueValid) return;
-    const problem = benefitFormError();
+    if (!token || planId == null) return;
+    const problem = benefitFormError(form);
     if (problem) {
       Alert.alert("Check this benefit", problem);
       return;
     }
-
-    // Decode the "Applies to" selection into scope_type + scope_id.
-    let scopeType: ScopeType = "any";
-    let scopeId: number | null = null;
-    if (targetScope && scopeSel !== "any") {
-      const [t, idStr] = scopeSel.split(":");
-      scopeType = t as ScopeType;
-      scopeId = Number(idStr);
-    }
-
-    setSavingBenefit(true);
+    setSaving(true);
     try {
-      await createBenefit(token, planId, {
-        benefitType: bType,
-        label: bLabel.trim() || undefined,
-        valueMode: bMode,
-        value: modeNeedsValue ? valueNum : 0,
-        scopeType,
-        scopeId,
-        maxRedemptions: intOrNull(maxRedemptions, 1),
-        priority: intOrNull(priority, 0) ?? 0,
-        isStackable,
-        requiresManualRedemption: manualRedemption,
-        isActive: bActive,
-      });
-      setAdding(false);
+      if (editingId != null) await updateBenefit(token, planId, editingId, form);
+      else await createBenefit(token, planId, form);
+      closeForm();
       await load();
     } catch (err) {
-      Alert.alert(
-        "Could not add benefit",
-        err instanceof Error ? err.message : "Please try again.",
-      );
+      Alert.alert("Save failed", err instanceof Error ? err.message : "Please try again.");
     } finally {
-      setSavingBenefit(false);
+      setSaving(false);
     }
   };
 
-  const handleDeleteBenefit = (benefitId: number) => {
+  const remove = (b: PlanBenefit) => {
     if (planId == null) return;
-    Alert.alert("Remove benefit?", "This benefit will stop applying.", [
+    Alert.alert("Delete benefit?", `Delete this ${b.benefit_type.replace(/_/g, " ")} benefit?`, [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Remove",
+        text: "Delete",
         style: "destructive",
         onPress: async () => {
           const token = getToken();
           if (!token) return;
-          setDeletingId(benefitId);
+          setDeletingId(b.id);
           try {
-            await deleteBenefit(token, planId, benefitId);
+            await deleteBenefit(token, planId, b.id);
+            if (editingId === b.id) closeForm();
             await load();
           } catch (err) {
-            Alert.alert(
-              "Delete failed",
-              err instanceof Error ? err.message : "Please try again.",
-            );
+            Alert.alert("Delete failed", err instanceof Error ? err.message : "Please try again.");
           } finally {
             setDeletingId(null);
           }
@@ -1499,219 +1603,419 @@ function BenefitsSheet({
     ]);
   };
 
+  const targetType = isTargetScope(form.scope_type) ? form.scope_type : null;
+  const targetOptions = targetType ? catalog[targetType] : [];
+
+  const benefitRow = (b: PlanBenefit, readOnly: boolean) => (
+    <View
+      key={`${readOnly ? "inh" : "own"}-${b.id}`}
+      className={`flex-row items-center justify-between gap-3 p-3 rounded-lg border ${
+        readOnly
+          ? "border-dashed border-gray-200 dark:border-neutral-700 bg-gray-50 dark:bg-neutral-800/60 opacity-80"
+          : b.is_active
+            ? "border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-900"
+            : "border-gray-100 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-800/60 opacity-70"
+      }`}
+    >
+      <View className="flex-1 min-w-0">
+        <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <Text
+            className={`text-sm font-medium ${
+              readOnly ? "text-gray-700 dark:text-gray-300" : "text-gray-900 dark:text-white"
+            }`}
+          >
+            {benefitTypeTitle(b.benefit_type)}
+          </Text>
+          <View
+            className={`px-2 py-0.5 rounded-full ${
+              readOnly ? "bg-gray-100 dark:bg-neutral-700" : "bg-blue-50 dark:bg-blue-900/30"
+            }`}
+          >
+            <Text
+              className={`text-xs ${
+                readOnly ? "text-gray-600 dark:text-gray-300" : "text-blue-700 dark:text-blue-300"
+              }`}
+            >
+              {describeBenefit(b)}
+            </Text>
+          </View>
+          <Text className="text-xs text-gray-500 dark:text-gray-400">
+            scope: {scopeTargetLabel(b, catalog)}
+          </Text>
+          {!readOnly && b.is_stackable && <RowTag text="stackable" tone="gray" />}
+          {!readOnly && b.requires_manual_redemption && <RowTag text="manual" tone="amber" />}
+          {!b.is_active && <RowTag text="inactive" tone="red" />}
+        </View>
+        {!!b.label && (
+          <Text
+            className={`text-xs mt-0.5 ${readOnly ? "text-gray-400" : "text-gray-500 dark:text-gray-400"}`}
+            numberOfLines={1}
+          >
+            {b.label}
+          </Text>
+        )}
+      </View>
+      {!readOnly && canManage && (
+        <View className="flex-row items-center gap-1 shrink-0">
+          <Pressable
+            onPress={() => openForm(formFromBenefit(b), b.id)}
+            hitSlop={6}
+            className="p-1.5 rounded active:bg-gray-100 dark:active:bg-neutral-800"
+            accessibilityRole="button"
+            accessibilityLabel="Edit benefit"
+          >
+            <Feather name="edit-2" size={15} color="#4B5563" />
+          </Pressable>
+          <Pressable
+            onPress={() => remove(b)}
+            disabled={deletingId === b.id}
+            hitSlop={6}
+            className="p-1.5 rounded active:bg-red-50"
+            accessibilityRole="button"
+            accessibilityLabel="Delete benefit"
+          >
+            {deletingId === b.id ? (
+              <ActivityIndicator size="small" color="#EF4444" />
+            ) : (
+              <Feather name="trash-2" size={15} color="#EF4444" />
+            )}
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+
   return (
-    <BottomSheet visible={!!plan} onClose={onClose} title="Enforceable Benefits">
+    <BottomSheet
+      visible={!!plan}
+      onClose={onClose}
+      title={`Enforceable Benefits — ${shownName}`}
+      icon={<Sparkles size={20} color={PRIMARY} />}
+    >
       <ScrollView
-        className="px-6 pb-6"
+        style={{ flexShrink: 1 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20 }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text className="text-sm text-gray-500 dark:text-gray-400 -mt-1">
-          {shownName ? `${shownName} — ` : ""}applied automatically at checkout and
-          check-in (server-enforced).
+        <Text className="text-xs text-gray-600 dark:text-gray-400 -mt-1 mb-2">
+          These rules are applied automatically at checkout and check-in (server-enforced).
         </Text>
 
-        {loading && (
-          <View className="items-center py-10">
+        {loading ? (
+          <View className="py-12 items-center">
             <ActivityIndicator size="small" color={PRIMARY} />
           </View>
-        )}
-
-        {!loading && error && (
-          <Text className="text-sm text-red-600 dark:text-red-400 py-4">
-            {error}
-          </Text>
-        )}
-
-        {/* Benefit rows */}
-        {!loading && !error && benefits.length > 0 && (
-          <View className="mt-4">
-            {benefits.map((b) => (
-              <View
-                key={b.id}
-                className="flex-row items-start gap-3 py-3 border-b border-gray-100 dark:border-neutral-800"
-              >
-                <View className="w-8 h-8 rounded-lg bg-[#0644C7]/10 items-center justify-center mt-0.5">
-                  <Feather name="check" size={15} color={PRIMARY} />
-                </View>
-                <View className="flex-1">
-                  <Text className="text-sm font-semibold text-gray-900 dark:text-white">
-                    {b.label}
-                  </Text>
-                  <Text className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {b.type}
-                    {b.detail ? ` · ${b.detail}` : ""}
-                    {b.active ? "" : " · Inactive"}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => handleDeleteBenefit(b.id)}
-                  disabled={deletingId === b.id}
-                  hitSlop={8}
-                  className="p-1"
-                >
-                  {deletingId === b.id ? (
-                    <ActivityIndicator size="small" color="#DC2626" />
-                  ) : (
-                    <Feather name="trash-2" size={16} color="#DC2626" />
-                  )}
-                </Pressable>
-              </View>
-            ))}
+        ) : error ? (
+          <View className="py-6 items-center">
+            <Text className="text-sm text-red-600 dark:text-red-400 text-center">{error}</Text>
+            <Pressable
+              onPress={load}
+              className="mt-3 px-4 py-2 rounded-lg border border-gray-200 dark:border-neutral-700"
+              accessibilityRole="button"
+            >
+              <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">Try again</Text>
+            </Pressable>
           </View>
-        )}
-
-        {/* Empty state */}
-        {!loading && !error && benefits.length === 0 && !adding && (
-          <View className="items-center py-10">
-            <View className="w-14 h-14 rounded-full bg-blue-50 dark:bg-blue-900/30 items-center justify-center">
+        ) : benefits.length === 0 && inherited.length === 0 ? (
+          <View className="py-10 items-center">
+            <View className="p-3 rounded-full bg-blue-50 dark:bg-blue-900/30 mb-2">
               <Feather name="tag" size={24} color={PRIMARY} />
             </View>
-            <Text className="text-base font-semibold text-gray-900 dark:text-white mt-4">
+            <Text className="text-base text-gray-500 dark:text-gray-400">
               No enforceable benefits yet.
             </Text>
-            <Text className="text-sm text-gray-500 dark:text-gray-400 mt-1 text-center">
+            <Text className="text-xs text-gray-500 dark:text-gray-400 mt-1 text-center">
               Add one to automate discounts or passes for this plan.
             </Text>
           </View>
-        )}
-
-        {/* Add benefit form */}
-        {adding && (
-          <View className="mt-4 rounded-2xl border border-gray-200 dark:border-neutral-800 p-4 gap-4">
-            <Text className="text-sm font-bold text-gray-900 dark:text-white">
-              New benefit
-            </Text>
-            <SelectField
-              label="Benefit type"
-              value={bType}
-              options={BENEFIT_TYPES.map((t) => ({ label: t.label, value: t.value }))}
-              onSelect={onPickType}
-            />
-            <SelectField
-              label="Value mode"
-              value={bMode}
-              options={typeSpec.modes.map((m) => ({
-                label: VALUE_MODE_LABELS[m],
-                value: m,
-              }))}
-              onSelect={(v) => setBMode(v as ValueMode)}
-            />
-            {modeNeedsValue && (
-              <TextField
-                label={
-                  bMode === "percent"
-                    ? "Percent off"
-                    : bMode === "fixed"
-                      ? "Amount off (USD)"
-                      : "Quantity"
-                }
-                value={bValue}
-                onChangeText={setBValue}
-                placeholder={bMode === "count" ? "e.g. 2" : "e.g. 20"}
-                keyboardType="decimal-pad"
-              />
-            )}
-            {targetScope && (
-              <SelectField
-                label="Applies to"
-                value={scopeSel}
-                options={[
-                  {
-                    label: targetsLoading
-                      ? "Loading…"
-                      : ALL_TARGETS_LABEL[targetScope],
-                    value: "any",
-                  },
-                  ...targets.map((t) => ({
-                    label: t.name,
-                    value: `${targetScope}:${t.id}`,
-                  })),
-                ]}
-                onSelect={(v) => setScopeSel(String(v))}
-              />
-            )}
-            <TextField
-              label="Max redemptions"
-              value={maxRedemptions}
-              onChangeText={setMaxRedemptions}
-              placeholder="Unlimited"
-              keyboardType="number-pad"
-            />
-            <TextField
-              label="Priority"
-              value={priority}
-              onChangeText={setPriority}
-              placeholder="0"
-              keyboardType="number-pad"
-            />
-            <TextField
-              label="Label"
-              value={bLabel}
-              onChangeText={setBLabel}
-              placeholder="e.g. Member 15% off all packages"
-              hint="Optional — shown to members."
-            />
-            <View className="gap-3 mt-1">
-              <CheckboxRow
-                label="Stackable with other benefits"
-                checked={isStackable}
-                onToggle={() => setIsStackable((v) => !v)}
-              />
-              <CheckboxRow
-                label="Manual redemption only"
-                checked={manualRedemption}
-                onToggle={() => setManualRedemption((v) => !v)}
-              />
-            </View>
-            <ToggleRow label="Active" value={bActive} onValueChange={setBActive} />
-
-            <View className="flex-row gap-3">
-              <Pressable
-                onPress={() => setAdding(false)}
-                className="flex-1 items-center py-3 rounded-xl border border-gray-200 dark:border-neutral-800"
-              >
-                <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                  Cancel
+        ) : (
+          <View className="gap-2 mt-2">
+            {inherited.length > 0 && (
+              <>
+                <Text className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">
+                  Inherited from {inheritsId != null ? `Plan #${inheritsId}` : "parent plan"} (read-only)
                 </Text>
-              </Pressable>
-              <Pressable
-                onPress={handleAdd}
-                disabled={!valueValid || savingBenefit}
-                className={`flex-1 flex-row items-center justify-center gap-2 py-3 rounded-xl ${
-                  !valueValid || savingBenefit
-                    ? "bg-gray-300 dark:bg-neutral-700"
-                    : "bg-[#0644C7]"
-                }`}
-              >
-                {savingBenefit && <ActivityIndicator size="small" color="#FFFFFF" />}
-                <Text className="text-sm font-semibold text-white">Save benefit</Text>
-              </Pressable>
-            </View>
+                {inherited.map((b) => benefitRow(b, true))}
+                {benefits.length > 0 && (
+                  <Text className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mt-3 mb-1">
+                    This plan&apos;s own benefits
+                  </Text>
+                )}
+              </>
+            )}
+            {benefits.map((b) => benefitRow(b, false))}
           </View>
         )}
 
-        {/* Footer actions */}
-        {!adding && (
-          <View className="flex-row items-center justify-between mt-6">
-            <Pressable
-              onPress={startAdd}
-              className="flex-row items-center gap-2 bg-[#0644C7] px-4 py-3 rounded-xl active:opacity-90"
-            >
-              <Feather name="plus" size={16} color="#FFFFFF" />
-              <Text className="text-sm font-semibold text-white">Add benefit</Text>
-            </Pressable>
-            <Pressable
-              onPress={onClose}
-              className="px-5 py-3 rounded-xl border border-gray-200 dark:border-neutral-800"
-            >
-              <Text className="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                Done
-              </Text>
-            </Pressable>
+        {/* The add / edit form, under the list — the web's layout. */}
+        {showForm && canManage && (
+          <View className="mt-5 border-t border-gray-100 dark:border-neutral-800 pt-5">
+            <Text className="text-sm font-semibold text-gray-900 dark:text-white mb-3">
+              {editingId != null ? "Edit benefit" : "New benefit"}
+            </Text>
+
+            <View className="flex-row flex-wrap justify-between" style={{ rowGap: 16 }}>
+              <GridCell>
+                <BenefitLabel text="Benefit type" />
+                <SelectField
+                  value={form.benefit_type}
+                  options={BENEFIT_TYPES}
+                  onSelect={(v) => applyForm(withBenefitType(form, v as BenefitType))}
+                />
+              </GridCell>
+
+              <GridCell>
+                <BenefitLabel
+                  text="Value mode"
+                  info="How this benefit's value is applied. Options are limited to what fits the benefit type: discounts reduce price, passes grant a count, access benefits are flags."
+                />
+                <SelectField
+                  value={form.value_mode}
+                  options={valueModeOptionsFor(form.benefit_type)}
+                  onSelect={(v) => applyForm(withValueMode(form, v as BenefitValueMode))}
+                />
+              </GridCell>
+
+              {valueModeHasValue(form.value_mode) && (
+                <GridCell>
+                  <BenefitLabel
+                    text={valueLabelFor(form.value_mode)}
+                    info={
+                      form.value_mode === "count"
+                        ? "How many passes the member gets each reset period. This count is itself the usage cap — there's no separate redemption limit."
+                        : undefined
+                    }
+                  />
+                  <TextField
+                    value={valueText}
+                    onChangeText={onValueText}
+                    keyboardType={form.value_mode === "count" ? "number-pad" : "decimal-pad"}
+                  />
+                </GridCell>
+              )}
+
+              <GridCell>
+                <BenefitLabel
+                  text="Applies to"
+                  info="Which items this benefit covers. Options are limited to what makes sense for the selected benefit type."
+                />
+                <SelectField
+                  value={form.scope_type}
+                  options={scopeOptionsFor(form.benefit_type)}
+                  onSelect={(v) => applyForm(withScopeType(form, v as BenefitScopeType))}
+                />
+              </GridCell>
+
+              {targetType && (
+                <GridCell full>
+                  <BenefitLabel
+                    text={`Target ${targetType}s`}
+                    info={`Tick one or more ${targetType}s this benefit applies to. Select none to apply to every ${targetType}.`}
+                  />
+                  {catalogLoading ? (
+                    <Text className="text-xs text-gray-500 py-2">Loading {targetType}s…</Text>
+                  ) : targetOptions.length === 0 ? (
+                    <Text className="text-xs text-gray-500 py-2">No {targetType}s available.</Text>
+                  ) : (
+                    <>
+                      <View className="border border-gray-200 dark:border-neutral-700 rounded-lg overflow-hidden">
+                        <ScrollView
+                          style={{ maxHeight: 160 }}
+                          nestedScrollEnabled
+                          keyboardShouldPersistTaps="handled"
+                        >
+                          {targetOptions.map((o, i) => (
+                            <View
+                              key={o.id}
+                              className={`px-3 py-2 ${
+                                i > 0 ? "border-t border-gray-100 dark:border-neutral-800" : ""
+                              }`}
+                            >
+                              <CheckboxRow
+                                checked={(form.scope_ids ?? []).includes(o.id)}
+                                onToggle={() => setForm((f) => withTargetToggled(f, o.id))}
+                                label={
+                                  <View className="flex-row items-center">
+                                    <Text
+                                      className="flex-1 text-sm text-gray-700 dark:text-gray-200"
+                                      numberOfLines={1}
+                                    >
+                                      {o.name}
+                                    </Text>
+                                    {!!o.locationName && (
+                                      <Text className="text-[11px] text-gray-400 ml-1">
+                                        — {o.locationName}
+                                      </Text>
+                                    )}
+                                  </View>
+                                }
+                              />
+                            </View>
+                          ))}
+                        </ScrollView>
+                      </View>
+                      <Text className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+                        {targetSelectionSummary(form)}
+                      </Text>
+                    </>
+                  )}
+                </GridCell>
+              )}
+
+              {form.scope_type === "category" && (
+                <GridCell>
+                  <BenefitLabel text="Category" />
+                  {categories.length > 0 ? (
+                    <SelectField
+                      value={form.scope_category ?? ""}
+                      placeholder="Select a category…"
+                      options={categories.map((c) => ({ label: c, value: c }))}
+                      onSelect={(v) => setForm((f) => ({ ...f, scope_category: String(v) || null }))}
+                    />
+                  ) : (
+                    <TextField
+                      value={form.scope_category ?? ""}
+                      onChangeText={(t) => setForm((f) => ({ ...f, scope_category: t || null }))}
+                      placeholder="Category name"
+                    />
+                  )}
+                </GridCell>
+              )}
+
+              {showsMaxRedemptions(form.value_mode) && (
+                <GridCell>
+                  <BenefitLabel
+                    text="Max redemptions"
+                    info="Cap on how many times this discount can be used. Leave empty for unlimited — the reset window only matters when a cap is set."
+                  />
+                  <TextField
+                    value={maxText}
+                    onChangeText={onMaxText}
+                    placeholder="Unlimited"
+                    keyboardType="number-pad"
+                  />
+                </GridCell>
+              )}
+
+              {showsPeriod(form) && (
+                <GridCell>
+                  <BenefitLabel
+                    text="Resets"
+                    info={
+                      form.value_mode === "count"
+                        ? "How often the pass count refills back to full."
+                        : "How often the redemption cap above resets back to full."
+                    }
+                  />
+                  <SelectField
+                    value={normalizePeriod(form.period)}
+                    options={PERIODS}
+                    onSelect={(v) => setForm((f) => ({ ...f, period: v as BenefitPeriod }))}
+                  />
+                </GridCell>
+              )}
+
+              <GridCell>
+                <BenefitLabel
+                  text="Priority"
+                  info="Higher priority benefits are applied first when multiple match a line."
+                />
+                <TextField value={priorityText} onChangeText={onPriorityText} keyboardType="number-pad" />
+              </GridCell>
+
+              <GridCell full>
+                <BenefitLabel text="Label (optional)" />
+                <TextField
+                  value={form.label}
+                  onChangeText={(t) => setForm((f) => ({ ...f, label: t }))}
+                  placeholder="e.g. Member 15% off all packages"
+                />
+              </GridCell>
+
+              <GridCell>
+                <CheckboxWithInfo
+                  label="Stackable with other benefits"
+                  info="If off, this benefit will not combine with other discounts on the same line."
+                  checked={form.is_stackable}
+                  onToggle={() => setForm((f) => ({ ...f, is_stackable: !f.is_stackable }))}
+                />
+              </GridCell>
+
+              <GridCell>
+                <CheckboxWithInfo
+                  label="Manual redemption only"
+                  info="When enabled, this benefit is NOT auto-applied at checkout. Staff must redeem it manually. Use for birthday rewards, special staff discounts, etc."
+                  checked={form.requires_manual_redemption}
+                  onToggle={() =>
+                    setForm((f) => ({ ...f, requires_manual_redemption: !f.requires_manual_redemption }))
+                  }
+                />
+              </GridCell>
+
+              <GridCell>
+                <CheckboxRow
+                  label="Active"
+                  checked={form.is_active}
+                  onToggle={() => setForm((f) => ({ ...f, is_active: !f.is_active }))}
+                />
+              </GridCell>
+            </View>
+
+            <View className="flex-row gap-2 justify-end mt-4">
+              <Pressable
+                onPress={closeForm}
+                disabled={saving}
+                className="px-4 py-2.5 rounded-lg border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 active:opacity-70"
+                accessibilityRole="button"
+              >
+                <Text className="text-sm font-medium text-gray-700 dark:text-gray-200">Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={save}
+                disabled={saving}
+                className={`flex-row items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0644C7] ${
+                  saving ? "opacity-60" : "active:opacity-90"
+                }`}
+                accessibilityRole="button"
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Feather name="save" size={15} color="#FFFFFF" />
+                )}
+                <Text className="text-sm font-semibold text-white">
+                  {editingId != null ? "Update" : "Add"} benefit
+                </Text>
+              </Pressable>
+            </View>
           </View>
         )}
       </ScrollView>
+
+      {/* The web's footer: Add benefit on the left (hidden while the form is
+          open), Done on the right — pinned under the scrolling content. */}
+      <View className="px-5 py-3 border-t border-gray-100 dark:border-neutral-800 bg-gray-50 dark:bg-neutral-800/50 flex-row items-center justify-between gap-2">
+        <View>
+          {canManage && !showForm && (
+            <Pressable
+              onPress={() => openForm(EMPTY_BENEFIT_FORM, null)}
+              className="flex-row items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0644C7] active:opacity-90"
+              accessibilityRole="button"
+            >
+              <Feather name="plus" size={15} color="#FFFFFF" />
+              <Text className="text-sm font-semibold text-white">Add benefit</Text>
+            </Pressable>
+          )}
+        </View>
+        <Pressable
+          onPress={onClose}
+          className="px-4 py-2.5 rounded-lg border border-gray-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 active:opacity-70"
+          accessibilityRole="button"
+        >
+          <Text className="text-sm font-medium text-gray-700 dark:text-gray-200">Done</Text>
+        </Pressable>
+      </View>
     </BottomSheet>
   );
 }
