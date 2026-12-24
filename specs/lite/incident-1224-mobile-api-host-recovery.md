@@ -10,11 +10,14 @@ configuration, API contract usage and session behaviour can't be Direct maintena
 - C4: refund/void release gate (G7, §11.2);
 - C5: security-aware rollback (§10).
 
-Nothing in Increments A–E has started. No environment variable, worktree, bundle, build or update has been created or
-changed. Each increment still waits for its own gates (§5).
+**Amendment 1 (2026-12-24, approved):** the release also hides the unavailable refund and void actions. See §15, which
+takes precedence wherever an earlier section says "configuration-only" or "unchanged source".
 
-**Release classification (Principle VIII):** configuration-only OTA. The JavaScript bundle is rebuilt from unchanged
-source at `588f208`, and only the inlined `EXPO_PUBLIC_API_URL` changes. Android only, runtime `1.3.1`, channel
+**Progress:** Increments A (admin testing only), B and C are done. The Increment C export is superseded (§15.6). Nothing
+has been published.
+
+**Release classification (Principle VIII):** JavaScript-only OTA. The bundle is built from `588f208` plus one reviewed
+commit (§15), with the inlined `EXPO_PUBLIC_API_URL` changed. Android only, runtime `1.3.1`, channel
 `preview`, environment `preview`. No native change, no version bump, no new APK.
 
 **Sources:**
@@ -76,12 +79,12 @@ any other change.
 
 | ID | Decision | Made by |
 |---|---|---|
-| D1 | Recovery OTA source is `588f208` (identical tree to both 1.3.1 builds). `main` at `538f30a` (welcome pop-up) stays untouched and ships in a later regular release. | Developer, 2026-12-24 |
+| D1 | Recovery OTA source is `588f208` (identical tree to both 1.3.1 builds). `main` at `538f30a` (welcome pop-up) stays untouched and ships in a later regular release. **Amended by §15:** source is `588f208` plus one commit. | Developer, 2026-12-24 |
 | D2 | Update the **existing** project-level `EXPO_PUBLIC_API_URL` in `preview` in place. Keep **Sensitive** visibility. Don't delete, recreate or duplicate it. | Developer |
 | D3 | Leave `EXPO_PUBLIC_WEB_URL`, the `production` and `development` environments, the project, channels, branch mappings, runtime policy and signing unchanged. | Developer |
 | D4 | Intended values: `EXPO_PUBLIC_API_URL=https://bng-be-7vlhxlu6.on-forge.com` and `EXPO_PUBLIC_WEB_URL=https://booking.zap-zone.com`, **subject to gate G1**. | Developer |
 | D5 | Use a separate Git worktree for the recovery release, created only after approval. | Developer |
-| D6 | Refund/void compatibility is a separate Lightweight SDD. Whether those actions may stay visible during recovery is an open gate (G7). | Developer |
+| D6 | Refund/void compatibility is a separate Lightweight SDD. Whether those actions may stay visible during recovery is an open gate (G7). **Amended by §15:** hidden as part of this recovery. | Developer |
 | D7 | For 1.2.5 and older, the first choice is manual installation of 1.3.1 (§10). | Developer |
 
 ## 3. Scope
@@ -97,11 +100,11 @@ any other change.
 7. A recovery plan and communication for devices on 1.2.5 and older.
 
 **Out of scope:**
-- Any change to application source, `app.json`, `eas.json`, the version, `versionCode`, the runtime policy, channels,
+- Any change to application source beyond §15, or to `app.json`, `eas.json`, the version, `versionCode`, the runtime policy, channels,
   branches, signing or native configuration.
 - Any Frontend or Backend repository change.
 - The Backend actions in §11. Those are external dependencies, coordinated rather than performed.
-- Refund/void handling in Mobile (separate Lightweight SDD, D6).
+- Refund/void handling in Mobile beyond hiding the actions (§15).
 - The welcome pop-up feature (`538f30a`).
 - Documentation and reference updates (separate increment, §12).
 - Changes to the iOS platform, the `production` channel or environment, or the `development` environment.
@@ -117,7 +120,7 @@ any other change.
 - **FR-2:** Customer purchase links are still built on `https://booking.zap-zone.com` (`webUrl`).
 - **FR-3:** For an authorized staff account, Home loads its metrics and Bookings loads its list with no
   "Server Error" banner.
-- **FR-4:** Existing behaviour is otherwise unchanged. The bundle comes from `588f208`, byte-for-byte the same source
+- **FR-4 (amended by §15):** Existing behaviour is otherwise unchanged, apart from the hidden actions. The bundle comes from `588f208`, byte-for-byte the same source
   as the installed APK, so no other functional change is permitted or expected.
 - **FR-5:** Login, logout, a 401 teardown and session expiry behave as they do today (`src/lib/session.ts`,
   `src/lib/api.ts`). This includes the known KL-ARCH-001 behaviour on a wrong password.
@@ -147,7 +150,7 @@ any other change.
 - **RR-5:** No new APK, no version bump. If any check suggests a new binary is needed, stop and report before
   changing strategy.
 - **RR-6:** The rollout percentage is chosen by the developer after Increments A and C pass (§9).
-- **RR-7:** The release message states that it is a configuration-only recovery and names the source commit.
+- **RR-7:** The release message states what the recovery changes (§15.6) and names the source commit.
 
 ### Security (SR)
 
@@ -211,6 +214,8 @@ No increment starts until its gates are recorded as passed, with who approved an
 | **G8** | Separate approval to change the EAS variable | You | B |
 | **G9** | Separate approval to publish, with the rollout percentage | You | D |
 | **G10** | Separate approval to install dependencies and run project scripts in the worktree (`npm ci`, the app, tests, lint, export). Given only after the SR-8 checks pass and are reported, and G2 is satisfied. | You | A steps 3 and 5–7, C |
+
+The recorded status of each gate is in §15.4.
 
 Stored tokens may not be sent anywhere (local test client or OTA) until G1, G2 and G3 are satisfied and G4 is
 decided (SR-1, C2).
@@ -642,3 +647,90 @@ This is not part of the recovery baseline.
 **Business rules:** no BR changes.
 
 **New KL entries** are proposed for the documentation increment (§12).
+
+## 15. Amendment 1 — hide unavailable refunds and voids (2026-12-24)
+
+**Approved by:** the developer, as recovery owner. **Why:** the G7 decision is to hide the actions instead of
+accepting the four conditions in §11.2.
+
+### 15.1 Evidence
+
+- **Backend** (`bng-be@7ecd4a3`): `3199571` comments out `PATCH payments/{payment}/refund`, `/manual-refund` and
+  `/void`, and the two membership routes. Deployed behaviour is **not verified**.
+- **Web Admin** (`bng-fe@a804358`): `REFUNDS_ENABLED` and `VOIDS_ENABLED` are `false`. They hide the payment
+  actions and the bulk "Refund" status on attraction purchases. The single-purchase "Refunded" status stays.
+- **Mobile** (`588f208`): the three payment actions open only from the Payments actions sheet. The bulk "Refund" chip is
+  in `PurchasesBulkBar`. Mobile has no membership refund or void.
+
+### 15.2 Requirements and acceptance criteria
+
+- **FR-8:** Refund, Manual Refund and Void are not offered for any payment. The bulk "Refund" status is not offered on
+  attraction purchases.
+- **FR-9:** While switched off, the refund and void request functions send nothing, whatever calls them.
+- **FR-10:** Unchanged: refund and void history, statuses, totals, filters, exports, permissions, View Details, Delete
+  and Restore, recording payments, and the single-purchase "Refunded" status.
+- **FR-11:** Turning the switches on restores the previous eligibility rules and requests.
+- **AC-13:** Automated tests prove FR-8, FR-9 and FR-11 against the real service module.
+- **AC-14:** On a device, completed card, cash and in-store payments show no refund or void action, and FR-10 holds.
+
+### 15.3 Implementation and payment impact
+
+One commit on top of `588f208`, four files:
+- `src/lib/payments/reversalAvailability.ts` (new): the two switches, the eligibility rules moved from the service, and
+  the send guard;
+- `src/lib/payments/reversalAvailability.test.ts` (new);
+- `src/services/paymentsService.ts`: uses the rules, and guards the three request functions;
+- `src/components/ui/PurchasesBulkBar.tsx`: hides the bulk chip.
+
+**Payment impact (Principle IV):** the change only removes requests.
+- **Decline, timeout, retry, duplicates:** no reversal is sent, so none can be declined, time out or repeat. The refund
+  outcome handling from spec 002 is kept unchanged for later.
+- **False success:** a blocked attempt reports a failure that says nothing was sent.
+- **Charges, recording, idempotency keys, caches and sessions:** not touched.
+- **Authorization:** hiding is not a security control. The Backend remains the authority.
+
+**Exception (Principles II and IV):** payment-affecting changes follow Full SDD.
+- **Reason:** this incident change only withdraws actions the server no longer supports, and D6 already planned it as
+  Lightweight SDD.
+- **Rejected alternative:** separate Full SDD artifacts, which would add delay without adding a check to this section.
+- **Scope and expiry:** these four files; it ends when this recovery is published. Re-enabling needs its own
+  specification.
+- **Approved by:** the developer, 2026-12-24.
+
+### 15.4 Gate status
+
+"Confirmed" means stated by the developer as recovery owner. It is not independent technical evidence.
+
+| Gate | Status, 2026-12-24 |
+|---|---|
+| G1, G2 | Confirmed. The developer states they hold independent authority for these decisions. No lead developer or deployment administrator sign-off is claimed. |
+| G3 | Confirmed: the previous Backend is decommissioned and contained. **Contradicted by observation:** on 2026-12-24, after that confirmation, the host still answered an unauthenticated `/up` with 200. Installed apps still send valid tokens to it. **Open:** who controls the server, and proof that the hostname can't be reassigned. |
+| G4 | Confirmed: existing tokens were migrated and remain valid. Not runtime-tested (AC-11). |
+| G5 | Confirmed for the admin account only. Location manager, attendant and company isolation (AC-3) are not tested. |
+| G7 | Decided: hide the actions. Satisfied when §15.5 is complete. |
+| G8 | Approved and applied. |
+| G9 | Open. 100% is the stated preference; the final bundle still needs approval. |
+
+### 15.5 Revised G7 (replaces the four conditions in §11.2)
+
+1. AC-13 and AC-14 pass.
+2. Staff have been told that refunds and voids are unavailable in the app, what to do instead, and that Delete Payment
+   does not return money.
+3. A named owner is responsible for restoring the actions. **[Owner to be named]**
+
+Confirmation of the deployed routes is recommended but no longer blocks publication.
+
+### 15.6 Export and publication
+
+- The first export, `dist-recovery-1.3.1`, is **superseded and must not be published**. Keep it and its checksums.
+- After the commit, export to `dist-recovery-1.3.1-r2` and repeat C-1 to C-7. For C-6, HEAD is the new commit, its
+  parent is `588f208`, and only the four files differ.
+- Hidden labels may still exist as text in the bundle. AC-13 and AC-14 are the proof, not a text search.
+- §8.3 no longer lets a failure in these four files, or caused by them, be treated as pre-existing.
+- In §9.2 and §9.3, use the new folder and this message: `Recovery: replacement Backend, refunds and voids hidden (source
+  <commit>)`.
+
+### 15.7 Restoring refunds and voids later
+
+Needs the Backend routes back, the Web switches on, and Mobile's manual refund fixed first (KL-PAYMENT-009: the required
+`notes` is not sent).
