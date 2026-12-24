@@ -1,6 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 
+import { isBulkActionOffered } from "../../lib/payments/reversalAvailability";
+
 /** The bulk action currently running. Status values match the backend. */
 export type PurchaseBulkAction =
   | "confirmed"
@@ -17,12 +19,14 @@ type StatusChip = {
 };
 
 // The same status options the web bulk bar's "Change Status" select offers.
+// "Refund" is hidden while refunds are switched off, as on the web.
 const STATUS_CHIPS: StatusChip[] = [
   { action: "confirmed", label: "Confirm", icon: "check-circle", tint: "#0644C7" },
   { action: "checked-in", label: "Check In", icon: "log-in", tint: "#16A34A" },
   { action: "cancelled", label: "Cancel", icon: "x-circle", tint: "#B45309" },
   { action: "refunded", label: "Refund", icon: "rotate-ccw", tint: "#7C3AED" },
 ];
+const OFFERED_CHIPS = STATUS_CHIPS.filter((c) => isBulkActionOffered(c.action));
 
 const Chip = ({
   label,
@@ -119,7 +123,7 @@ export function PurchasesBulkBar({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ gap: 8 }}
       >
-        {STATUS_CHIPS.map((c) => (
+        {OFFERED_CHIPS.map((c) => (
           <Chip
             key={c.action}
             label={c.label}

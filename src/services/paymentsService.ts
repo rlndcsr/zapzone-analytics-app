@@ -27,6 +27,7 @@ import type {
   RecordingFailure,
   RecordingReply,
 } from "../lib/payments/recordingOutcome";
+import { reversalRefusal } from "../lib/payments/reversalAvailability";
 import { getToken } from "../lib/session";
 
 /** Payment lifecycle status (backend `status` column). */
@@ -333,38 +334,8 @@ function mapPayment(raw: RawPayment): PaymentRow {
 
 /* ------------------------------------------------- per-row action eligibility */
 
-/** A payment can only be acted on when it is linked to something payable. */
-const hasPayable = (p: PaymentRow) => p.payableId != null && !!p.payableType;
-
-/** Gateway refund — settled Authorize.Net charges only (web `canRefund`). */
-export function canRefund(p: PaymentRow): boolean {
-  return hasPayable(p) && p.status === "completed" && p.method === "authorize.net";
-}
-
-/**
- * Void — Authorize.Net only, before settlement. The web treats anything older
- * than two days as settled and hides the action (web `canVoid`).
- */
-export function canVoid(p: PaymentRow): boolean {
-  if (!hasPayable(p)) return false;
-  if (p.status !== "completed" && p.status !== "pending") return false;
-  if (p.method !== "authorize.net") return false;
-  const when = p.paidAt ?? p.createdAt;
-  if (when) {
-    const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
-    if (Date.now() - new Date(when).getTime() > twoDaysMs) return false;
-  }
-  return true;
-}
-
-/** Manual refund — cash / in-store / card, recorded without a gateway call. */
-export function canManualRefund(p: PaymentRow): boolean {
-  return (
-    hasPayable(p) &&
-    p.status === "completed" &&
-    ["in-store", "cash", "card"].includes(p.method)
-  );
-}
+// Refund, void and manual-refund eligibility, with the switches that turn them off.
+export { canManualRefund, canRefund, canVoid } from "../lib/payments/reversalAvailability";
 
 /** Refund/void bookkeeping rows the backend writes alongside the original. */
 export function isRefundRecord(p: PaymentRow): boolean {
@@ -491,6 +462,8 @@ export async function fetchTrashedPayments(
  * never throws for an HTTP or transport failure — see lib/payments/refundFlow.
  */
 export function refundPayment(token: string, id: number): Promise<RefundOutcome> {
+  const refusal = reversalRefusal("refund");
+  if (refusal) return Promise.resolve({ kind: "failed", row: "F3", message: refusal });
   return executeRefund(apiRequest, token, id);
 }
 
@@ -500,6 +473,8 @@ export async function manualRefundPayment(
   id: number,
   body: { amount?: number; reason?: string } = {},
 ): Promise<void> {
+  const refusal = reversalRefusal("refund");
+  if (refusal) throw new Error(refusal);
   await apiRequest(`/api/payments/${id}/manual-refund`, {
     method: "PATCH",
     token,
@@ -509,6 +484,8 @@ export async function manualRefundPayment(
 
 /** PATCH /api/payments/{id}/void — cancel an unsettled Authorize.Net charge. */
 export async function voidPayment(token: string, id: number): Promise<void> {
+  const refusal = reversalRefusal("void");
+  if (refusal) throw new Error(refusal);
   await apiRequest(`/api/payments/${id}/void`, { method: "PATCH", token });
 }
 
